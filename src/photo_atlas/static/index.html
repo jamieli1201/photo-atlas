@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Photo Atlas</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand"><h1>Photo Atlas</h1><span id="library"></span></div>
+      <button id="help">How it works</button>
+    </header>
+    <dialog aria-labelledby="guide">
+      <h2 id="guide">How it works</h2>
+      <p>Choose a pin to see just those shots. Clear the location to return to the full selection. Pick a photo below to center its recorded location. Use the arrow keys in the filmstrip to move between photos.</p>
+      <p>Photos without GPS stay in the filmstrip. Dates follow each device’s recorded clock, with undated files last. V1 leaves clock errors and missing locations as recorded.</p>
+      <p id="demo-note" hidden>The demo camera runs 3 hours and 6 seconds fast. Only the ten phone photos contain GPS. All the images are synthetic.</p>
+      <p>The reader appears below each preview. Videos have metadata only. Some raw files have no usable embedded preview.</p>
+      <p>Your catalog and thumbnails stay on this computer. The map requests visible areas from OpenFreeMap. A coordinate grid replaces the basemap if it’s unavailable.</p>
+      <p>To see new imports, reload this page. To stop the viewer, press Ctrl+C in the terminal.</p>
+      <form method="dialog"><button>Close</button></form>
+    </dialog>
+    <p id="status" role="status">Opening library…</p>
+    <div id="viewer" hidden>
+      <div class="filters">
+        <label>Location
+          <select id="scope" autocomplete="off">
+            <option value="all">All media</option>
+            <option value="gps">With GPS</option>
+            <option value="missing">Without GPS</option>
+          </select>
+        </label>
+        <label>Camera
+          <select id="camera" autocomplete="off"><option value="">All cameras</option></select>
+        </label>
+        <button id="clear" hidden>Clear location</button>
+        <button id="reset">Reset view</button>
+      </div>
+      <div class="stage">
+        <section id="map-shell" aria-label="Photo locations">
+          <div id="map"></div>
+          <div id="pins"></div>
+          <button id="fit">Fit map</button>
+          <p id="map-note" role="status" hidden></p>
+        </section>
+        <section id="detail" aria-label="Selected item">
+          <div class="frame">
+            <img id="preview" alt="" hidden>
+            <span id="placeholder"></span>
+          </div>
+          <div class="caption">
+            <h2 id="filename"></h2>
+            <p id="date"></p>
+            <dl id="facts"></dl>
+          </div>
+        </section>
+      </div>
+      <section aria-label="Filmstrip">
+        <div class="strip-head">
+          <h2 id="count" aria-live="polite"></h2>
+          <div>
+            <button id="prev" aria-label="Previous item">←</button>
+            <button id="next" aria-label="Next item">→</button>
+          </div>
+        </div>
+        <div id="strip"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
