@@ -1,4 +1,12 @@
 :root {
+  --clear: transparent;
+  --map-paper: #f5f3ec;
+  --map-water: #acceeb;
+  --map-green: #cfe3cd;
+  --map-stone: #d5d2cc;
+  --map-area: #e9e6dc;
+  --map-edge: #a8ada9;
+  --map-river: #72a9cc;
   --bg: #fff;
   --wash: #f6f8fa;
   --ink: #1a2330;
@@ -306,3 +314,11 @@ input[type=checkbox] { width: 16px; height: 16px; flex: none; }
   #stats { grid-template-columns: repeat(2, minmax(0,1fr)); }
   #frames img { height: 34vw; }
 }
+
+#map-status { font-size: .86rem; margin: 6px 0; color: var(--secondary); }
+#basemap { max-width: min(65vw, 16rem); }
+#coverage { min-height: 34px; padding: 5px 11px; }
+#frames.aligned #right-photo { background: var(--clear); }
+#overlap-mask { grid-area: 1 / 1; width: 100%; height: min(55vh, 70vw); object-fit: contain; opacity: .64; pointer-events: none; }
+#alignment:empty { display: none; }
+#alignment { font-size: .9rem; }

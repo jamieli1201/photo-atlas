@@ -60,7 +60,7 @@ def landmark(index):
     return image
 
 
-def generate(folder: Path, *, ai=False):
+def generate(folder: Path, *, ai=False, explorer=False):
     folder.mkdir(parents=True, exist_ok=True)
 
     def write(name, time, index, point=None):
@@ -80,7 +80,7 @@ def generate(folder: Path, *, ai=False):
                            3: "E" if lon >= 0 else "W", 4: degrees(lon)}
         try:
             with path.open("xb") as stream:
-                image = landmark(index) if ai and index < 5 else scene(index)
+                image = landmark(index) if (ai and index < 5) or (explorer and index == 4) else scene(index)
                 if ai and point is None and index < 5:
                     image = image.rotate(2).crop((28, 18, 700, 460))
                 image.save(stream, "JPEG", quality=86, exif=exif)
@@ -90,7 +90,7 @@ def generate(folder: Path, *, ai=False):
     for i, point in enumerate(STOPS):
         moment = START + timedelta(minutes=[0, 13, 47, 69, 94][i])
         write(f"Phone-{i+1}a", moment, i, point)
-        write(f"Phone-{i+1}b", moment + timedelta(seconds=70), i + (30 if ai else 1), point)
+        write(f"Phone-{i+1}b", moment + timedelta(seconds=70), i + 30, point)
         write(f"Camera-{i+1}a", moment + ERROR, i)
         write(f"Camera-{i+1}b", moment + ERROR + timedelta(seconds=35), i + 8)
     for i in range(3):
@@ -121,7 +121,9 @@ def explorer(root):
         exif[34853] = {1: "N", 2: degrees(lat), 3: "W", 4: degrees(lon)}
         if not path.exists():
             with path.open("xb") as stream:
-                scene(40+i).save(stream, "JPEG", quality=86, exif=exif)
+                image = (landmark(4).rotate(3, resample=Image.Resampling.BICUBIC)
+                         .crop((38, 24, 697, 458)) if i == 10 else scene(40+i))
+                image.save(stream, "JPEG", quality=86, exif=exif)
     library.import_files(db, library.scan(folder, db), trip="Autumn return")
 
     def track(name, base, schedule, trip):
@@ -154,3 +156,103 @@ def explorer(root):
     with closing(library.connect(db)) as conn, conn:
         conn.execute("""INSERT OR IGNORE INTO ratings SELECT id, 5 FROM media
                      WHERE name IN ('Return-01.jpg','Phone-2a.jpg','Return-06.jpg')""")
+
+
+def _varint(n):
+    data = bytearray()
+    while n >= 128:
+        data.append((n & 127) | 128)
+        n >>= 7
+    data.append(n)
+    return bytes(data)
+
+
+def _field(key, data):
+    if isinstance(data, int):
+        return _varint(key*8) + _varint(data)
+    return _varint(key*8+2) + _varint(len(data)) + data
+
+
+def _tile_id(z, x, y):
+    # PMTiles addresses tiles in Hilbert order within each zoom level.
+    index = (4**z-1)//3
+    for power in reversed(range(z)):
+        step = 1 << power
+        rx, ry = int(bool(x & step)), int(bool(y & step))
+        index += step*step*((3*rx) ^ ry)
+        if not ry:
+            if rx:
+                x, y = step-1-x, step-1-y
+            x, y = y, x
+    return index
+
+
+def _mercator(z, lon, lat):
+    return ((lon+180)/360 * 2**z,
+            (1-math.asinh(math.tan(math.radians(lat)))/math.pi)/2 * 2**z)
+
+
+def _layer(z, x, y, name, kind, shapes):
+    """Small synthetic Mapbox vector tile layer. Coordinates are lon, lat."""
+    data = _field(15, 2) + _field(1, name.encode()) + _field(5, 4096) + _field(3, b"name")
+    for i, (label, coords) in enumerate(shapes):
+        values = bytearray()
+        px = py = 0
+        for j, coord in enumerate(coords):
+            tx, ty = _mercator(z, *coord)
+            a, b = round((tx-x)*4096), round((ty-y)*4096)
+            if j < 2:
+                values.extend(_varint(9 if j == 0 else 2+8*(len(coords)-1)))
+            for delta in (a-px, b-py):
+                values.extend(_varint((delta << 1) ^ (delta >> 31)))
+            px, py = a, b
+        if kind == 3:
+            values.append(15)
+        data += _field(4, _field(1, label.encode()))
+        data += _field(2, _field(1, i+1)+_field(2, bytes([0,i]))+_field(3, kind)+_field(4, values))
+    return _field(3, data)
+
+
+def map_bytes():
+    """Build a tiny, valid regional PMTiles v3 fixture with no third-party tiles."""
+    import gzip
+    import json
+    import struct
+    layers = [
+        ("landuse", 3, [("Park", [(-119.708,37.763),(-119.546,37.763),
+                                  (-119.564,37.719),(-119.701,37.698)])]),
+        ("waterway", 2, [("River", [(-119.708,37.705),(-119.658,37.712),(-119.635,37.711),
+                                    (-119.601,37.728),(-119.564,37.734)])]),
+        ("transportation", 2, [("Trail", [(-119.71,37.717),(-119.661,37.726),(-119.635,37.731),
+                                          (-119.609,37.746),(-119.543,37.755)])]),
+        ("place", 1, [("Valley Camp", [(-119.662,37.705)]),
+                      ("North Ridge", [(-119.627,37.746)]), ("River Bend", [(-119.59,37.72)])])
+    ]
+    tiles = {}
+    for z in range(7, 13):
+        x0, y0 = _mercator(z, -119.705, 37.761)
+        x1, y1 = _mercator(z, -119.547, 37.697)
+        for x in range(int(x0), int(x1)+1):
+            for y in range(int(y0), int(y1)+1):
+                mvt = b"".join(_layer(z, x, y, *spec) for spec in layers)
+                tiles[_tile_id(z,x,y)] = gzip.compress(mvt, mtime=0)
+    ids = sorted(tiles)
+    n = len(ids)
+    columns = ([n] + [a-b for a,b in zip(ids, [0]+ids)] + [1]*n +
+               [len(tiles[key]) for key in ids] + [1]+[0]*(n-1))
+    index = gzip.compress(b"".join(map(_varint, columns)), mtime=0)
+    meta = gzip.compress(json.dumps({"vector_layers":[{"id":l[0]} for l in layers]}).encode(), mtime=0)
+    content = b"".join(tiles[k] for k in ids)
+    pos = 127+len(index)+len(meta)
+    header = b"PMTiles\x03" + struct.pack("<11Q", 127, len(index), 127+len(index), len(meta),
+                                         pos, 0, pos, len(content), n, n, n)
+    header += bytes([1,2,2,1,7,12])
+    header += struct.pack("<4iB2i", -1197050000,376970000,-1195470000,377610000,11,-1196200000,377300000)
+    return header+index+meta+content
+
+
+def offline(root):
+    from io import BytesIO
+    from . import packs
+    data = map_bytes()
+    packs.transfer(root, "Synthetic valley", BytesIO(data), len(data))

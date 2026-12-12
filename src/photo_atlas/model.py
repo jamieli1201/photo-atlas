@@ -127,10 +127,15 @@ def doctor(root):
 class OpenCLIP:
     version = VERSION
 
-    def __init__(self, root, progress):
+    def __init__(self, root, progress, *, offline=False):
         if not available():
             raise ValueError("Install local AI with " + INSTALL)
-        path = download(root, progress)
+        if offline:
+            path = weights(root)
+            if not valid_file(path):
+                raise ValueError("Offline mode needs cached weights. Run photo-atlas index online first.")
+        else:
+            path = download(root, progress)
         progress("Loading OpenCLIP", 0, 1)
         import torch
         import open_clip

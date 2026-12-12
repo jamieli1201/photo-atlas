@@ -168,7 +168,9 @@ function openVisits() {
   pauseJourney();
   comparisonPhotos = spots.get(Number(el("place").value)).filter(p => p.visit && p.has_preview);
   el("before").replaceChildren();
+  el("after").replaceChildren();
   for (const p of comparisonPhotos) el("before").add(new Option(when(p.t) + " · " + p.name, String(p.id)));
+  el("overlap").checked = true;
   el("layout").value = "pair";
   el("wipe").value = "50";
   otherVisit();
@@ -186,7 +188,56 @@ function otherVisit() {
   drawVisit();
 }
 
+let alignmentRequest;
+function clearAlignment() {
+  alignmentRequest?.abort();
+  el("frames").classList.remove("aligned");
+  el("overlap-mask").hidden = el("overlap-label").hidden = true;
+  el("alignment").textContent = "";
+}
+
+async function alignVisits() {
+  const notice = el("alignment");
+  const controller = new AbortController();
+  alignmentRequest = controller;
+  const {signal} = controller;
+  const first = Number(el("before").value), second = Number(el("after").value);
+  function fallback(reason) {
+    if (signal.aborted) return;
+    el("layout").value = "slider";
+    notice.textContent = reason + " Showing the original slider.";
+  }
+  notice.textContent = "Checking shared details…";
+  try {
+    const response = await fetch("./align", {method:"POST", signal,
+      headers:{"Content-Type":"application/json"}, body:JSON.stringify({first,second})});
+    const result = await response.json();
+    if (!response.ok || !result.aligned) return fallback(result.reason || result.error || "Alignment unavailable.");
+    const image = new Image();
+    image.src = result.image;
+    await image.decode();
+    if (signal.aborted) return;
+    const mask = el("overlap-mask");
+    mask.width = result.width;
+    mask.height = result.height;
+    const ctx = mask.getContext("2d");
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--ink");
+    ctx.fillRect(0,0,mask.width,mask.height);
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.drawImage(image,0,0);
+    el("right-photo").src = result.image;
+    el("frames").classList.add("aligned");
+    el("overlap-label").hidden = false;
+    mask.hidden = !el("overlap").checked;
+    notice.textContent = result.overlap + "% of first frame shared · " + result.inliers +
+      " matches · Shading marks areas outside the overlap.";
+  } catch {
+    fallback("Alignment unavailable.");
+  }
+}
+
 function drawVisit() {
+  clearAlignment();
   const notes = [];
   for (const [name, target] of [["before","left-photo"], ["after","right-photo"]]) {
     const p = comparisonPhotos.find(q => q.id === Number(el(name).value));
@@ -196,9 +247,10 @@ function drawVisit() {
       p.iso ? "ISO " + p.iso : ""].filter(Boolean).join(" · "));
   }
   el("exposures").textContent = notes.join("   /   ");
-  el("wipe").hidden = el("layout").value !== "slider";
+  el("wipe").hidden = el("layout").value === "pair";
   el("frames").classList.toggle("wipe", !el("wipe").hidden);
   el("frames").style.setProperty("--split", el("wipe").value + "%");
+  if (el("layout").value === "aligned") alignVisits();
 }
 
 function drawRoutes() {
@@ -355,6 +407,9 @@ function setupExplorer() {
     showStrip(rows);
     choose(0);
   };
+  if (aiEnabled) el("layout").add(new Option("Aligned slider", "aligned"));
+  el("overlap").onchange = () => { el("overlap-mask").hidden = !el("overlap").checked; };
+  el("revisit").onclose = clearAlignment;
   el("seasons").onclick = openVisits;
   el("before").onchange = otherVisit;
   el("after").onchange = el("layout").onchange = drawVisit;

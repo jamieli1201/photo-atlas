@@ -401,3 +401,73 @@ class ViewerTests(unittest.TestCase):
                 httpd.shutdown()
                 worker.join()
                 httpd.server_close()
+
+    def test_disconnected_maps_and_alignment(self):
+        """Only the secret loopback URL is reachable, including fonts and sprites."""
+        from unittest.mock import patch
+        from photo_atlas import model
+        from photo_atlas.__main__ import main
+        from test_intelligence import np
+        if np is None:
+            self.skipTest("Alignment tests need OpenCV and NumPy")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(model, "available", return_value=True):
+            main(["--library",tmp,"demo","--explorer","--offline","--no-serve"])
+            db = Path(tmp)/"demo-explorer-offline-v6"/"library"
+            httpd, url = server.make_server(db, demo=True, offline=True)
+            worker = threading.Thread(target=httpd.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch()
+                    try:
+                        page = browser.new_page(viewport=dict(width=1100,height=830))
+                        errors, external, local = [], [], []
+                        page.on("pageerror",lambda e: errors.append(str(e)))
+                        def disconnect(route):
+                            if route.request.url.startswith(url):
+                                route.continue_()
+                            else:
+                                external.append(route.request.url)
+                                route.abort()
+                        page.route("**/*", disconnect)
+                        page.on("response", lambda r: local.append((r.url, r.status)))
+                        q = page.locator
+                        with page.expect_response(lambda r: "offline/fonts/" in r.url and r.status == 200):
+                            page.goto(url)
+                        expect(q("#map-status")).to_contain_text("Offline · vector")
+                        self.assertTrue(any("/packs/" in u and status == 206 for u,status in local))
+                        self.assertTrue(any("/marker" in u and status == 200 for u,status in local))
+                        self.assertEqual(q("#basemap option").count(),2)
+                        q("#coverage").click()
+                        q("#basemap").select_option("grid")
+                        expect(q("#coverage")).to_be_hidden()
+                        q("#basemap").select_option(index=0)
+                        expect(q("#coverage")).to_be_visible()
+                        q("#fit").click()
+                        self.pins(page,21)
+                        q("#profiles summary").click()
+                        q("#seasons").click()
+                        q("#layout").select_option("aligned")
+                        expect(q("#alignment")).to_contain_text("matches")
+                        expect(q("#overlap-mask")).to_be_visible()
+                        q("#overlap").uncheck()
+                        expect(q("#overlap-mask")).to_be_hidden()
+                        q("#overlap").check()
+                        q("#after").select_option(index=1)
+                        expect(q("#layout")).to_have_value("slider")
+                        expect(q("#alignment")).to_contain_text("original slider")
+                        expect(q("#overlap-mask")).to_be_hidden()
+                        q("#revisit button").click()
+                        page.set_viewport_size(dict(width=390,height=844))
+                        page.reload()
+                        expect(q("#map-status")).to_contain_text("Offline")
+                        self.pins(page,21)
+                        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                        self.assertEqual(errors,[])
+                        self.assertEqual(external,[])
+                    finally:
+                        browser.close()
+            finally:
+                httpd.shutdown()
+                worker.join()
+                httpd.server_close()

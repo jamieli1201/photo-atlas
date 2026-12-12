@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import shutil
 import sys
 import tempfile
@@ -73,12 +74,16 @@ def details(item):
     # thumbnails, comments, maker notes, ICC, IPTC or XMP blocks.
     fields = {k: item[k] for k in ("camera", "lens", "focal", "aperture", "shutter", "iso")
               if item[k]}
+    # Free-text EXIF fields must not smuggle library paths or local map URLs.
+    for key in ("camera", "lens"):
+        if re.search(r"(?i)(?:[a-z]+://|localhost|127\.0\.0\.1|\.pmtiles|\[::1\])", fields.get(key, "")):
+            del fields[key]
     exif = Image.Exif()
     sub = {}
-    if item["camera"]:
-        exif[272] = item["camera"]
-    if item["lens"]:
-        sub[42036] = item["lens"]
+    if fields.get("camera"):
+        exif[272] = fields["camera"]
+    if fields.get("lens"):
+        sub[42036] = fields["lens"]
     if item["taken"]:
         fields["date"] = item["taken"][:10]
         sub[36867] = fields["date"].replace("-", ":") + " 00:00:00"
@@ -116,7 +121,10 @@ def render(original, exif):
     clean.info.clear()
     output = io.BytesIO()
     clean.save(output, "JPEG", quality=85, optimize=True, exif=exif)
-    return output.getvalue()
+    # Identify displayed content independently of timestamps, tags and filenames.
+    pixel_hash = hashlib.sha256(str(clean.size).encode("ascii"))
+    pixel_hash.update(clean.tobytes())
+    return output.getvalue(), pixel_hash.digest()
 
 
 def inventory(folder):
@@ -275,6 +283,9 @@ def build(db, stage, step, zones, routes=False):
     snapshot = recovery.snapshot(db, library.PUBLIC_COLUMNS, use_visual=False)
     timeline = snapshot["items"]
     written = []
+    seen = {}
+    withheld = set()
+    duplicates = 0
     if zones:
         fixes = {i["id"]: (i["lat"], i["lon"]) for i in timeline if i["manual"]}
         visual.attach(db, {0: timeline}, fixes, hashlib.sha256())
@@ -286,17 +297,35 @@ def build(db, stage, step, zones, routes=False):
         risky = (item["confidence"] != "Verified" and
                  any(recovery.distance(h, z) <= z["radius_m"] + 600
                      for h in visual.usable(item) for z in zones))
-        if risky or excluded(item, original, pin, zones):
-            blocked += 1
-            continue
+        restricted = risky or excluded(item, original, pin, zones)
         try:
             fields, exif = details(item)
-            jpg = render(original, exif)
+            jpg, content = render(original, exif)
         except metadata.IMAGE_ERRORS as exc:
             print(f"Warning: skipped {item['name']} ({exc}). Check the original and reimport.",
                   file=sys.stderr)
             skipped += 1
             continue
+        if restricted:
+            blocked += 1
+            # A second marked copy cannot bypass a known exclusion by losing its GPS.
+            if risky or item["lat"] is not None:
+                withheld.add(content)
+            continue
+        if content in seen:
+            duplicates += 1
+            i = seen[content]
+            # Input is chronological. Preserve the first image, date and settings.
+            # Only copy a later location if it is more reliable.
+            old = written[i]
+            if ((item["confidence"] == "Verified" and old["confidence"] != "Verified")
+                    or (old["lat"] is None and item["lat"] is not None)):
+                photos[i].update(pin)
+                # Never combine the time of one copy and the position of another
+                # into a fictional public track anchor.
+                written[i] = {**old, "confidence": item["confidence"], **pin, "mixed": True}
+            continue
+        seen[content] = len(photos)
         name = hashlib.sha256(jpg).hexdigest()[:24] + ".jpg"
         target = stage / "photos" / name
         if not target.exists():
@@ -305,14 +334,24 @@ def build(db, stage, step, zones, routes=False):
             target.write_bytes(jpg)
         photos.append(dict(src="./photos/" + name, **pin, **fields))
         written.append(item)
+    if withheld:
+        omit = {seen[h] for h in withheld if h in seen}
+        blocked += len(omit)
+        written = [row for i,row in enumerate(written) if i not in omit]
+        photos = [row for i,row in enumerate(photos) if i not in omit]
+        keep = {p["src"] for p in photos}
+        for image in (stage / "photos").glob("*.jpg"):
+            if "./photos/" + image.name not in keep:
+                image.unlink()
     data = {"grid_km": step, "photos": photos}
     if routes:
-        data["routes"] = public_routes(written, snapshot["tracks"], step, zones)
+        data["routes"] = public_routes([p for p in written if not p.get("mixed")], snapshot["tracks"], step, zones)
     (stage / "photos.json").write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
     (stage / STAMP).write_text(json.dumps(inventory(stage), sort_keys=True), encoding="utf-8")
     sizes = [p.stat().st_size for p in stage.rglob("*") if p.is_file()]
     check_size(max(sizes), sum(sizes))
-    return f"{len(photos)} exported · {blocked} excluded · {skipped} skipped · {sum(sizes)/1e6:.2f} MB"
+    return (f"{len(photos)} exported · {duplicates} merged · {blocked} excluded · "
+            f"{skipped} skipped · {sum(sizes)/1e6:.2f} MB")
 
 
 def check_size(largest, total):

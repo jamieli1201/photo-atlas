@@ -198,7 +198,8 @@ def index(root, net, progress, verify=None):
 
 class Service:
     """A single inference session and resumable background job per viewer."""
-    def __init__(self, root, cache=None, net=None):
+    def __init__(self, root, cache=None, net=None, *, offline=False):
+        self.offline = offline
         self.root = root
         self.cache = cache or root
         self.net = net
@@ -222,7 +223,7 @@ class Service:
     def load(self, indexing=True):
         if self.net is None:
             report = self.progress if indexing else lambda *args: None
-            self.net = model.OpenCLIP(self.cache, report)
+            self.net = model.OpenCLIP(self.cache, report, offline=self.offline)
         return self.net
 
     def run(self):

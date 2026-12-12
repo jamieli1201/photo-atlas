@@ -330,7 +330,7 @@ async function start() {
         if (el("position").hidden) return;
         el("latitude").value = event.lngLat.lat.toFixed(6);
         el("longitude").value = nearby(event.lngLat.lng, 0).toFixed(6);
-      });
+      }, api => setupMaps(api, data));
     } catch {
       offline = true;
       schedulePins();

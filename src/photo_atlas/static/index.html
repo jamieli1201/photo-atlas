@@ -9,6 +9,7 @@
   <script src="./map.js" defer></script>
   <script src="./ai.js" defer></script>
   <script src="./explorer.js" defer></script>
+  <script src="./offline.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -29,6 +30,7 @@
       <p>Play follows the selected trip or all visible trips, skipping recording gaps. Choose a segment to jump to it. Filters limit photos. The route gives context for each remaining trip.</p>
       <p>Places group photos within 100 m of a reference shot. An excursion, another trip or a two-hour gap starts a new visit. Profiles rank places by matching photos. Time covers observed visits. Pick a visit for its settings. I use the most common focal length, aperture and shutter speed. Ratings start from embedded metadata when available and stay private. Compare uses the original framing of each preview.</p>
       <div id="ai-guide" hidden>
+        <p>Aligned slider matches details in two preview copies. Shading marks the part of the first frame outside the shared area. If the perspectives differ too much, Atlas keeps the original slider. No model download is needed for alignment.</p>
         <p>Index photos downloads OpenCLIP once (1.71 GB). It reads local previews. Pause and resume at any time. Reindex after imports or location changes to find new pairs. Your photos and searches stay on this computer.</p>
         <p>Search and Similar photos rank the current filters by visual similarity. The score is a comparison, not a probability. Clear search to return to the timeline.</p>
         <p>Atlas checks matching features against a geometric transform. Numbered points identify the same details in each photo. Generic scenes and weak matches cannot supply a pin. A shared view can span a large distance. Ignore wrong pairs or set the pin yourself.</p>
@@ -36,7 +38,7 @@
       </div>
       <p id="demo-note" hidden>The demo camera runs 3 hours and 6 seconds fast. Only the ten phone photos contain GPS. All the images are synthetic.</p>
       <p>The reader appears below each preview. Videos have metadata only. Some raw files have no usable embedded preview.</p>
-      <p>Your catalog and thumbnails stay on this computer. The map requests visible areas from OpenFreeMap. A coordinate grid replaces the basemap if it’s unavailable.</p>
+      <p>Installed maps load from your library. Choose Online to request visible areas from OpenFreeMap. Start with --offline to disable online maps. The grid, pins and playback work outside a pack’s coverage. Restart the viewer after importing a pack.</p>
       <p>To see new imports, reload this page. To stop the viewer, press Ctrl+C in the terminal.</p>
       <form method="dialog"><button>Close</button></form>
     </dialog>
@@ -125,12 +127,15 @@
           <option value="2">2×</option><option value="5">5×</option></select></label>
       </div>
       <div class="route-controls">
+        <label id="basemap-label" hidden>Map<select id="basemap" autocomplete="off"></select></label>
+        <button id="coverage" hidden>Fit region</button>
         <label><input type="checkbox" id="recorded" checked><span class="solid"></span>GPX</label>
         <label><input type="checkbox" id="estimated" checked><span class="dashed"></span>Estimated</label>
         <label><input type="checkbox" id="uncertainty" checked>Uncertainty</label>
         <label><input type="checkbox" id="stops" checked>Stops</label>
         <label>Journey<select id="segment"></select></label>
       </div>
+      <p id="map-status" role="status" hidden></p>
       <p id="track-info"></p>
       <div class="stage">
         <section id="map-shell" aria-label="Photo locations">
@@ -207,8 +212,10 @@
         <label>View<select id="layout"><option value="pair">Side by side</option>
           <option value="slider">Before / after</option></select></label>
       </div>
-      <div id="frames"><img id="left-photo" alt=""><img id="right-photo" alt=""></div>
+      <div id="frames"><img id="left-photo" alt=""><img id="right-photo" alt=""><canvas id="overlap-mask" aria-hidden="true" hidden></canvas></div>
       <input type="range" id="wipe" aria-label="Before and after split" min="0" max="100" value="50" hidden>
+      <label id="overlap-label" hidden><input id="overlap" type="checkbox" checked>Show overlap</label>
+      <p id="alignment" role="status"></p>
       <p id="exposures"></p>
       <form method="dialog"><button>Close</button></form>
     </dialog>

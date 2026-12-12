@@ -1,10 +1,10 @@
-# Photo Atlas · V5 Explorer
+# Photo Atlas · V6
 
-I map my photos, recover missing locations and compare what I shot on different visits. A local viewer keeps my full trips separate from the gallery I publish.
+I map my photos, recover missing locations and compare visits. I publish a separate gallery of my picks.
 
 ## SETUP
 
-I start in the unzipped folder. The base app needs Python 3.11+. I use Python 3.12 for AI.
+I run these commands in the unzipped folder. I can skip ExifTool and AI. Python 3.11+ works. I use 3.12.
 
 ### Apple Silicon Mac
 
@@ -12,7 +12,6 @@ I start in the unzipped folder. The base app needs Python 3.11+. I use Python 3.
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e .
-photo-atlas demo --explorer
 ```
 
 Optional ExifTool
@@ -21,13 +20,11 @@ Optional ExifTool
 brew install exiftool
 ```
 
-Optional AI with Apple MPS
+Optional AI with MPS or CPU fallback
 
 ```sh
 python -m pip install torch==2.10.0 torchvision==0.25.0
 python -m pip install -e ".[ai]"
-photo-atlas doctor
-photo-atlas demo --ai
 ```
 
 ### Windows PowerShell
@@ -36,7 +33,6 @@ photo-atlas demo --ai
 py -3.12 -m venv .venv
 $env:Path = "$PWD\.venv\Scripts;" + $env:Path
 python -m pip install -e .
-photo-atlas demo --explorer
 ```
 
 Optional ExifTool
@@ -45,36 +41,71 @@ Optional ExifTool
 winget install --id OliverBetz.ExifTool -e
 ```
 
-Optional AI with NVIDIA CUDA and a current driver
+Optional AI with my NVIDIA GPU and current driver
 
 ```powershell
 python -m pip install torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cu126
 python -m pip install -e ".[ai]"
-photo-atlas doctor
-photo-atlas demo --ai
 ```
 
-I stop the demo with Ctrl+C. In another terminal I repeat the activation or Path line. The first AI run downloads OpenCLIP (1.71 GB). CPU works without GPU acceleration.
+Optional Windows CPU alternative
 
-## My four commands
+```powershell
+python -m pip install torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -e ".[ai]"
+```
+
+I repeat the activation or Path line in new terminals.
+
+## Try it
+
+```sh
+photo-atlas doctor
+photo-atlas demo --explorer --offline
+```
+
+I approve +03:00:06 for 31 mapped photos and three Unknown. I try Places & settings → Compare visits. Aligned slider needs the AI extra but no weights. Plain `demo` tests clock recovery. `demo --ai` downloads OpenCLIP once (1.71 GB). Ctrl+C stops the viewer.
+
+## My workflow
 
 ```sh
 photo-atlas import "path/to/photos" --trip Yosemite
-photo-atlas gpx "path/to/hike.gpx" --trip Yosemite --offset=-07:00
+photo-atlas analyze
 photo-atlas serve
+```
+
+I reuse one trip name across devices. `--refresh` rereads metadata. JPEG, HEIC and ARW previews work when available. Videos provide metadata only.
+
+Optional before serving
+
+```sh
+photo-atlas gpx "hike.gpx" --trip Yosemite --offset=-07:00
+photo-atlas index
+```
+
+I use the trip’s UTC offset, splitting at offset changes. `gpx --trip Yosemite --clear` forgets tracks. I repeat `index` to resume local AI search and matching.
+
+I check camera clocks and approve corrections, including zero when accurate. GPX beats estimates. Verified pins stay fixed. I confirm visual-only pins before export. Playback and profiles estimate travel modes and time spent. I choose **Mark public** individually. `photo-atlas xmp` optionally writes confirmed sidecars inside my library. Originals stay untouched.
+
+## Offline maps
+
+```sh
+photo-atlas maps regions
+photo-atlas maps download michigan --check
+photo-atlas maps download michigan
+photo-atlas maps import "park.pmtiles"
+photo-atlas maps list
+photo-atlas serve --offline
+```
+
+I download or import PMTiles v3 and restart the viewer. [Regional downloads](https://download.tiles.coalition.space/bundles/) show size before confirmation. Offline mode blocks online maps and model downloads. Otherwise OpenFreeMap receives visible areas when online. MapLibre 6.17.0 ships locally (BSD-3-Clause).
+
+## Publish
+
+I configure circles using `publish.example.toml` at `~/.photo-atlas/publish.toml`, then review Public photos.
+
+```sh
 photo-atlas export exports/photo-atlas
 ```
 
-I use the same trip name for both devices. GPX is optional. I enter the local UTC offset on the trip date. Atlas can infer one consistent offset from geotagged photos. For separate time zones or daylight-saving changes I split my trips. I can attach several files together or use `photo-atlas gpx --trip Yosemite --clear` to forget them.
-
-In Camera clocks I check the evidence and approve the correction, including zero for an accurate clock. A timed track beats an estimate from photos. Verified pins stay fixed. I check uncertain pins before publishing. I can search or index with optional AI. I use `photo-atlas analyze` for a summary.
-
-In Places & settings I select 70 mm, pick a place and check Latest. Repeat visits lets me compare frames. Time spent and travel modes are estimates. I rate shots privately. JPEG and HEIC work directly, ARW uses embedded previews and videos have metadata only.
-
-## Privacy and limits
-
-My database, tracks, previews and model stay in `~/.photo-atlas`. Originals stay untouched. Only `photo-atlas xmp` writes sidecars there.
-
-I copy `publish.example.toml` to `~/.photo-atlas/publish.toml`, set exclusion circles and review Public photos. With zones, unmapped shots stay out. I confirm visual-only pins before export. JPEGs omit GPS. Public routes are off unless I add `--routes`. Even rounded paths can reveal where I went. I check the 1 km grid and replace the entire published folder. Images and older commits can reveal locations.
-
-MapLibre GL JS 6.17.0 (BSD-3-Clause) ships locally. OpenFreeMap receives map-area requests. The public gallery uses Google Fonts.
+I preview the gallery and replace the whole published folder. Duplicates merge. JPEGs omit GPS. Zones exclude unmapped photos too. Pins use a 1 km grid. Optional `--routes`, photos and dates can reveal places. I keep `~/.photo-atlas` private. `photo-atlas --library PATH` before any command changes its location.

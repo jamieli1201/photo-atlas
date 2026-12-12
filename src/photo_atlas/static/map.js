@@ -166,7 +166,7 @@ function schedulePins() {
   });
 }
 
-async function loadMap(onClick) {
+async function loadMap(onClick, configure) {
   const css = document.createElement("link");
   css.onload = refreshMap;
   css.rel = "stylesheet";
@@ -193,9 +193,16 @@ async function loadMap(onClick) {
     }
   });
   fitMap();
-  const response = await fetch(styleUrl, {referrerPolicy: "no-referrer"});
+  if (configure) return configure(api);
+  return onlineMap();
+}
+
+async function onlineMap(signal) {
+  const response = await fetch(styleUrl, {signal, referrerPolicy: "no-referrer"});
   if (!response.ok) throw new Error("Basemap unavailable");
-  map.setStyle(await response.json(), {diff: false});
+  const style = await response.json();
+  if (signal?.aborted) return;
+  map.setStyle(style, {diff: false});
   offline = false;
   refreshMap();
 }

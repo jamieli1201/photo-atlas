@@ -4,10 +4,10 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import demo, library, metadata, publisher, server, model, gpx
+from . import demo, library, metadata, publisher, server, model, gpx, packs
 
 
-def run_index(root, cache):
+def run_index(root, cache, *, offline=False):
     from . import intelligence
     if not model.available():
         raise ValueError("Install local AI with " + model.INSTALL)
@@ -29,7 +29,7 @@ def run_index(root, cache):
 
     try:
         print(f"{done} of {total} photos already embedded.")
-        net = model.OpenCLIP(cache, progress)
+        net = model.OpenCLIP(cache, progress, offline=offline)
         intelligence.index(root, net, progress)
         print(f"\nIndex complete on {net.device.upper()}.")
     except KeyboardInterrupt:
@@ -44,6 +44,7 @@ def main(argv=None):
     parser.add_argument("--library", type=Path, default=Path.home() / ".photo-atlas",
                         help="location of the private library (default: ~/.photo-atlas)")
     commands = parser.add_subparsers(dest="command", required=True)
+    packs.commands(commands)
     ingest = commands.add_parser("import", help="scan a folder recursively")
     ingest.add_argument("folder", type=Path)
     ingest.add_argument("--trip", help="group phone and camera folders under one trip name")
@@ -65,6 +66,7 @@ def main(argv=None):
     commands.add_parser("xmp", help="write confirmed photo locations to sidecars inside the library")
     for command, help_text in (("serve", "open your catalog"), ("demo", "create and open a separate demo")):
         viewer = commands.add_parser(command, help=help_text)
+        viewer.add_argument("--offline", action="store_true", help="disable online basemaps")
         viewer.add_argument("--no-browser", action="store_true")
         viewer.add_argument("--port", type=int, default=0, help="default: choose an available port")
         if command == "demo":
@@ -76,24 +78,31 @@ def main(argv=None):
     root = args.library.expanduser().resolve()
     sample = args.command == "demo"
     try:
+        if args.command == "maps":
+            return packs.run(root, args)
         if args.command == "doctor":
             print(model.doctor(root))
+            print(f"Offline maps · {len(packs.installed(root))} installed")
             return
         if args.command == "index":
             run_index(root, root)
             return
         if sample:
             cache = root
-            root = root / ("demo" + ("-explorer" if args.explorer else "") + ("-ai" if args.ai else ""))
+            # Keep V5 sample files and decisions intact. They predate the aligned pair.
+            name = "demo" + ("-explorer" if args.explorer else "") + ("-ai" if args.ai else "")
+            root = root / (name + ("-offline-v6" if args.offline else ""))
             source = root / "sources"
-            demo.generate(source, ai=args.ai)
+            demo.generate(source, ai=args.ai, explorer=args.explorer)
             library.import_files(root / "library", library.scan(source, root / "library"),
                                  trip="Demo trip")
             if args.explorer:
                 demo.explorer(root)
             root = root / "library"
+            if args.offline:
+                demo.offline(root)
             if args.ai:
-                run_index(root, cache)
+                run_index(root, cache, offline=args.offline)
         elif args.command == "import":
             if args.offset and not args.gpx:
                 parser.error("--offset requires --gpx.")
@@ -121,7 +130,7 @@ def main(argv=None):
         if args.command == "serve" or (sample and not args.no_serve):
             if not 0 <= args.port <= 65535:
                 parser.error("Port must be between 0 and 65535.")
-            server.serve(root, sample, args.port, not args.no_browser)
+            server.serve(root, sample, args.port, not args.no_browser, offline=args.offline)
     except (OSError, sqlite3.Error, ValueError) as exc:
         parser.error(str(exc))
 
