@@ -63,7 +63,8 @@ def external_tags(paths: list[Path]) -> dict:
         return {}
     try:
         proc = subprocess.run(args + ["-@", "-"], input=("\n".join(names) + "\n").encode(),
-                              capture_output=True, timeout=120)
+                              capture_output=True, timeout=120,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         rows = json.loads(proc.stdout)
         return {Path(row["SourceFile"]).resolve(): row for row in rows
                 if "SourceFile" in row and not row.get("Error")}

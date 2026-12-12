@@ -1,0 +1,192 @@
+"""Native host and GUI-free end-to-end smoke test."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from threading import Thread
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+from . import server
+from .studio import Studio
+
+
+class Native:
+    window = None
+
+    def pick(self, kind):
+        import webview
+
+        patterns = {
+            "gpx": "GPS tracks (*.gpx)",
+            "pack": "Offline maps (*.pmtiles)",
+            "config": "Privacy settings (*.toml)",
+        }
+        types = (patterns[kind],) if kind in patterns else ()
+        mode = webview.FileDialog.OPEN if types else webview.FileDialog.FOLDER
+        return (
+            self.window.create_file_dialog(
+                mode, allow_multiple=kind in ("folder", "gpx", "pack"), file_types=types
+            )
+            or ()
+        )
+
+    def reveal(self, folder):
+        if sys.platform == "win32":
+            os.startfile(str(folder))
+        else:
+            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(folder)])
+
+    def menu(self):
+        from webview.menu import Menu, MenuAction
+
+        def action(title, key):
+            return MenuAction(
+                title,
+                lambda: self.window.run_js("document.getElementById(" + json.dumps(key) + ")?.click()"),
+            )
+
+        return [
+            Menu(
+                "Library",
+                [
+                    action("New trip", "new-trip"),
+                    action("Organize trips", "organize"),
+                    action("Analyze", "analyze"),
+                    action("Publish", "publish-open"),
+                    action("Settings", "settings-open"),
+                    MenuAction("Quit Photo Atlas", self.window.destroy),
+                ],
+            ),
+            Menu(
+                "View",
+                [
+                    action("Map", "show-map"),
+                    action("Grid", "show-grid"),
+                    action("Needs review", "queue-open"),
+                    action("How it works", "help"),
+                ],
+            ),
+        ]
+
+
+def launch(root=None, *, offline=False, explicit=False):
+    for stream in ("stdout", "stderr"):
+        if getattr(sys, stream) is None:
+            setattr(sys, stream, open(os.devnull, "w", encoding="utf8"))
+    try:
+        import webview
+    except ImportError as exc:
+        raise ValueError("Use the desktop launcher or install photo-atlas[desktop].") from exc
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JamieLi.PhotoAtlas.7")
+    if sys.platform == "darwin":
+        os.environ["PATH"] = os.environ.get("PATH", "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin"
+        # The interpreter is the main bundle for a source install.
+        from Foundation import NSBundle
+
+        info = NSBundle.mainBundle().infoDictionary()
+        if info is not None:
+            info["NSPhotosLibraryUsageDescription"] = (
+                "Copy selected originals into your private Photo Atlas library."
+            )
+    native = Native()
+    base = Path.home() / ".photo-atlas"
+    studio = Studio(root or base, native, None if explicit else base / "desktop.json", offline, explicit)
+    httpd, url = server.make_server(studio.root, studio=studio)
+    worker = Thread(target=httpd.serve_forever, daemon=True)
+    worker.start()
+    try:
+        native.window = webview.create_window(
+            "Photo Atlas", url, width=1420, height=910, min_size=(800, 600), text_select=True
+        )
+        icon = "atlas.ico" if sys.platform == "win32" else "atlas.png"
+        webview.start(menu=native.menu(), icon=str(server.ASSETS / icon), private_mode=True)
+    finally:
+        httpd.shutdown()
+        worker.join()
+        httpd.server_close()
+        studio.close()
+
+
+def self_test():
+    """Use the real loopback desktop API. Replace only OS pickers and presentation."""
+    import time
+
+    from PIL import Image
+
+    from .studio import TERMINAL
+
+    with tempfile.TemporaryDirectory() as folder:
+        base = Path(folder)
+
+        class Headless:
+            def pick(self, kind):
+                if kind == "destination":
+                    return [base]
+                return []
+
+            def reveal(self, output):
+                if not (output / "index.html").exists():
+                    raise RuntimeError("Missing public gallery.")
+
+        studio = Studio(base / "private", Headless(), offline=True, explicit=True)
+        httpd, url = server.make_server(studio.root, studio=studio)
+        thread = Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+
+        def call(endpoint, data=None):
+            request = Request(
+                url + endpoint,
+                data=None if data is None else json.dumps(data).encode(),
+                headers={"Content-Type": "application/json", "Origin": "http://" + urlsplit(url).netloc},
+            )
+            with urlopen(request, timeout=60) as response:
+                return json.load(response)
+
+        def run(action, **args):
+            call("desktop", dict(action=action, **args))
+            start = time.monotonic()
+            while time.monotonic() - start < 120:
+                state = call("desktop", {"action": "status"})
+                if state["status"] in TERMINAL:
+                    if state["status"] != "finished":
+                        raise RuntimeError(state["phase"])
+                    return state["result"]
+                time.sleep(0.05)
+            raise TimeoutError(action)
+
+        try:
+            for name in ("", "viewer.js", "style.css"):
+                with urlopen(url + name, timeout=15) as res:
+                    if not res.read():
+                        raise RuntimeError("Empty desktop resource.")
+            run("demo")
+            result = run("analyze")
+            data = call("catalog")
+            if len(data["items"]) != 34 or not data["packs"] or "+10806s" not in result:
+                raise RuntimeError("Demo import or clock analysis failed.")
+            item = next(i for i in data["items"] if i["confidence"] == "Verified")
+            call("review", dict(action="publish", id=item["id"], revision=data["revision"]))
+            preview = run("preview", routes=False)
+            (dest,) = call("desktop", dict(action="pick", kind="destination"))
+            run("export", token=preview["token"], key=dest["key"])
+            site = base / "photo-atlas"
+            with Image.open(next((site / "photos").glob("*.jpg"))) as image:
+                if (
+                    34853 in image.getexif()
+                    or len(preview["photos"]) != 1
+                    or list(site.rglob("*.pmtiles"))
+                ):
+                    raise RuntimeError("Unexpected public output.")
+            print("PASS · 34 demo items · +03:00:06 detected · 1 public JPEG · no GPS or map packs")
+        finally:
+            httpd.shutdown()
+            thread.join()
+            httpd.server_close()
+            studio.close()

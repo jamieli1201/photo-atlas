@@ -6,14 +6,155 @@
   <title>Photo Atlas</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
-  <script src="./map.js" defer></script>
-  <script src="./ai.js" defer></script>
-  <script src="./explorer.js" defer></script>
-  <script src="./offline.js" defer></script>
-  <script src="./app.js" defer></script>
+  <script src="./viewer.js" defer></script>
 </head>
 <body>
   <main>
+    <aside id="sidebar" hidden>
+      <div class="signature"><img src="./atlas.png" alt="">Photo Atlas</div>
+      <button class="primary" id="new-trip">＋ New trip</button>
+      <nav aria-label="Library">
+        <button id="all-trips" aria-current="page" data-icon="albums">Trips</button>
+        <button id="places-open" data-icon="pin">Places</button>
+        <button id="search-open" data-icon="search">Search</button>
+        <button id="queue-open" data-icon="check">Needs review <span id="pending"></span></button>
+        <button id="public-open" data-icon="globe">Public <span id="marked"></span></button>
+      </nav>
+      <div class="list-head">My trips <button id="organize">Manage</button></div>
+      <div id="trip-list"></div>
+      <button id="end-demo" hidden>Return to my library</button>
+      <button id="settings-open" data-icon="gear">Settings</button>
+      <div id="reading"></div>
+    </aside>
+    <section id="studio-bar" hidden>
+      <div class="bar">
+        <div class="heading"><h1 id="section-name">Trips</h1><p id="totals"></p></div>
+        <div class="switch"><button id="show-map" aria-pressed="true">Map</button><button id="show-grid" aria-pressed="false">Grid</button></div>
+        <button id="publish-open" class="primary">Publish</button>
+      </div>
+      <div id="task" hidden role="status">
+        <span id="task-label"></span><progress id="task-progress" aria-label="Background task"></progress>
+        <button id="pause-task">Pause</button><button id="stop-task">Cancel</button>
+      </div>
+      <div id="notice" role="status" hidden><span></span><button aria-label="Dismiss notification">×</button></div>
+    </section>
+    <section id="empty" hidden>
+      <img src="./atlas.png" alt=""><h2>Start with a trip</h2>
+      <p>Choose a camera folder or memory card. Your originals stay untouched.</p>
+      <div class="actions"><button class="primary" id="first-trip">New trip</button><button id="first-demo">Explore a sample</button></div>
+    </section>
+    <div id="desk-tools" hidden>
+      <button id="clock-open">Camera clocks</button>
+      <button id="layers-open">Routes &amp; maps</button>
+      <button id="analyze">Analyze</button>
+      <button id="more-help">Help</button>
+    </div>
+    <div id="queue-tip" hidden>Enter confirms or sets a pin · M moves · S skips · ← → browse <button id="skip">Skip</button></div>
+    <div id="grid" aria-label="Photo grid" hidden></div>
+    <div id="nothing" hidden></div>
+    <button id="zoom-open" hidden>View full photo</button>
+    <dialog id="panel" aria-labelledby="panel-title">
+      <div class="bar panel-bar"><h2 id="panel-title"></h2><button id="done-panel" aria-label="Close panel">×</button></div>
+      <div id="panel-body">
+        <section id="preferences" hidden>
+          <div id="setup-intro"><p>Start with a private library. You can change these options later.</p></div>
+          <div class="tabs"><button data-tab="storage">Library</button><button data-tab="privacy">Privacy</button>
+            <button data-tab="extras">AI &amp; maps</button><button data-tab="health">System check</button></div>
+          <div id="storage">
+            <h3>Private library</h3><p id="current-path"></p>
+            <button id="pick-library">Choose library folder</button>
+            <p>Use an empty folder or open an existing Photo Atlas library. Switching leaves the previous library in place.</p>
+            <label><input type="checkbox" id="local-only">Offline only</label>
+            <p>Online maps send the area in view to OpenFreeMap. Offline mode uses downloaded maps or a coordinate grid.</p>
+            <div class="actions"><button id="demo-start">Explore a sample</button><button id="demo-signs">Sample with matching signs</button>
+              <button id="xmp">Write confirmed XMP copies</button></div>
+            <p id="xmp-note">XMP files go in a new private folder. No file beside an original is changed.</p>
+          </div>
+          <div id="privacy" hidden>
+            <h3>Keep places private</h3>
+            <p>Click the map to set the center, then add a circle. Photos in a circle and photos without a location stay private when zones are set.</p>
+            <div id="zone-map" class="mini-map"></div>
+            <div class="settings-row">
+              <label>Latitude<input type="number" step="any" id="zone-lat"></label>
+              <label>Longitude<input type="number" step="any" id="zone-lon"></label>
+              <label>Radius (m)<input type="number" min="1" id="zone-size" value="1000"></label>
+              <button id="add-zone">Add circle</button>
+            </div>
+            <div id="zones"></div>
+            <div class="settings-row"><label>Public grid (km)<input type="number" min=".1" max="100" step=".1" id="grid-km"></label>
+            <button id="config-import">Load privacy file</button></div>
+            <p id="config-error" role="alert"></p>
+          </div>
+          <div id="extras" hidden>
+            <h3>Private photo search</h3>
+            <p>Optional. Download a 1.71 GB model plus the AI runtime if needed (several GB, depending on your GPU). Your photos stay on this computer.</p>
+            <label id="gpu-option"><input id="cuda" type="checkbox">Use NVIDIA acceleration (Windows)</label>
+            <label><input type="checkbox" id="use-ai">Enable AI tools</label>
+            <div class="actions"><button id="download-ai">Download AI pack</button><button id="run-index">Index photos</button></div>
+            <p id="ai-summary"></p>
+            <h3>Offline maps</h3><div id="pack-list"></div>
+            <div class="actions"><button id="pick-map">Import PMTiles</button><button id="get-regions">Browse free maps</button></div>
+            <div id="region-row" hidden><select id="regions" aria-label="Region and size"></select><button id="download-region">Download region</button></div>
+            <p>Downloads use the Coalition map catalog. Local maps never go into the public folder.</p>
+          </div>
+          <div id="health" hidden>
+            <h3>System check</h3><p id="check-report">Check the photo reader, graphics processor, local search and offline maps.</p>
+            <div class="actions"><button id="check">Run check</button><button id="fix" hidden>Fix AI setup</button></div>
+          </div>
+          <div class="actions"><button id="save-settings" class="primary">Save settings</button><button id="next-setup">Next</button></div>
+        </section>
+        <section id="wizard" hidden>
+          <p>Combine camera and phone photos from the same trip so Atlas can compare their clocks.</p>
+          <div id="devices"></div><div id="sources"></div>
+          <div class="actions"><button id="pick-folder">Add camera folders</button><button id="detect">Check cards</button></div>
+          <label><input id="copy-source" type="checkbox">Keep private copies for use after ejecting a card</label>
+          <label><input id="refresh-source" type="checkbox">Re-read unchanged files</label>
+          <p id="discovered"></p>
+          <div id="proposals"></div>
+          <div id="apple-box" hidden>
+            <label><input id="apple" type="checkbox">Include Apple Photos</label>
+            <div id="apple-options" hidden>
+              <p>Allow Photos access when macOS asks. Atlas copies unmodified originals, including GPS when available. iCloud downloads may take time. Nothing in Photos is edited.</p>
+              <div class="settings-row"><label>From<input id="apple-from" type="date"></label><label>Through<input id="apple-to" type="date"></label></div>
+              <div class="actions"><button id="albums">Read albums</button><select aria-label="Photos album" id="album"><option value="">Use dates</option></select></div>
+            </div>
+          </div>
+          <div class="actions"><button class="primary" id="begin-import">Import trip</button></div>
+        </section>
+        <section id="management" hidden>
+          <label>Trip<select id="source-trip"></select></label>
+          <div class="settings-row"><label>Name<input id="rename-value" maxlength="100"></label><button id="rename">Rename</button></div>
+          <h3>Split by camera time</h3><p>Tracks and clock approvals stay with the first trip.</p>
+          <div class="settings-row"><label>Start second trip at<select id="split-at"></select></label>
+          <label>New name<input id="split-name" maxlength="100"></label><button id="split">Split</button></div>
+          <h3>Merge trips</h3><p>Combines photos and tracks. Review camera clocks again after merging.</p>
+          <div class="settings-row"><label>Move into<select id="merge-to"></select></label><button id="merge">Merge</button></div>
+          <h3>GPS tracks</h3><p>Leave the UTC offset blank to use the trip’s recorded time zone.</p>
+          <div class="settings-row"><label>UTC offset<input id="track-offset" placeholder="-07:00"></label>
+          <button id="add-track">Add GPX files</button><button id="clear-tracks">Remove tracks</button></div>
+        </section>
+        <section id="search-box" hidden>
+          <form id="find-form" class="actions"><input id="find" type="search" placeholder="Filename, trip, date, lens or camera" aria-label="Search the library"><button class="primary">Find</button></form>
+          <p id="ai-off">To search by what’s in the picture, enable local AI in Settings.</p>
+        </section>
+        <section id="map-options" hidden></section>
+        <section id="publication" hidden>
+          <p>Preview the exact photos, rounded pins and routes. Export writes a new <strong>photo-atlas</strong> folder inside the folder you choose. Nothing uploads.</p>
+          <label><input id="include-routes" type="checkbox">Include approximate routes</label>
+          <p id="public-report" role="status"></p><p id="risks"></p>
+          <div id="public-map" class="mini-map"></div>
+          <div id="public-grid"></div>
+          <div class="actions"><button id="write-export" class="primary" disabled>Export public folder</button><button id="refresh-preview">Refresh preview</button><button id="edit-zones">Privacy zones</button></div>
+        </section>
+      </div>
+      <p id="panel-error" role="alert"></p>
+    </dialog>
+    <dialog id="light" aria-label="Full photo">
+      <div class="bar"><span id="light-title"></span><button id="light-prev" aria-label="Previous photo">←</button><button id="zoom-less" aria-label="Zoom out">−</button>
+        <button id="zoom-fit">Fit</button><button id="zoom-more" aria-label="Zoom in">＋</button><button id="light-next" aria-label="Next photo">→</button>
+        <button id="exit-light" aria-label="Close full photo">×</button></div>
+      <div id="light-scroll"><img id="large" alt=""></div>
+    </dialog>
     <header>
       <div class="brand"><h1>Photo Atlas</h1><span id="library"></span></div>
       <button id="help">How it works</button>
@@ -21,11 +162,11 @@
     <dialog id="help-panel" aria-labelledby="guide">
       <h2 id="guide">How it works</h2>
       <p>Choose a pin to see just those shots. Clear the location to return to the full selection. Pick a photo below to center its recorded location. Use the arrow keys in the filmstrip to move between photos.</p>
-      <p>Camera clocks compares the first shots of independent bursts with geotagged phone photos. When there’s no recognized phone, another GPS camera can supply the anchors. Check the pairs before approving. A positive error means the camera ran fast. Enter a known error if the timing alone is ambiguous.</p>
-      <p>Approval corrects the timeline for that trip’s untagged camera photos. Atlas interpolates between nearby anchors, rejecting gaps over 20 minutes or speeds over 180 km/h. The radius is a rough allowance for time and motion. A detour can exceed it.</p>
+      <p>Camera clocks compares the first shots of independent bursts with geotagged phone photos. When there’s no recognized phone, another GPS camera can supply the reference points. Check the pairs before approving. A positive error means the camera ran fast. Enter a known error if the timing alone is ambiguous.</p>
+      <p>Approval corrects the timeline for that trip’s untagged camera photos. Atlas interpolates between nearby GPS photos, rejecting gaps over 20 minutes or speeds over 180 km/h. The radius is a rough allowance for time and motion. A detour can exceed it.</p>
       <p>Verified means recorded GPS or a location you confirmed. Needs review includes every estimate and Unknown item. Edit coordinates to fix a position. Undo restores the current estimate or original GPS. All decisions stay in your library.</p>
-      <p>Photos start private. Mark a photo public to include it in the next export. Choose Public photos to review your picks. Run photo-atlas export with a destination folder to make a static copy. Replace the published folder after each change. Nothing uploads automatically.</p>
-      <p>Attach timed tracks with photo-atlas gpx. Use the local UTC offset for the date of the trip. Check the camera clock first. Approve zero if the clock was right. A matching EXIF zone also works when there’s no proposed correction. GPS and confirmed locations always win.</p>
+      <p>Photos start private. Mark a photo public to include it in the next export. Choose Public photos to review your picks. Publish makes a separate static copy. Replace the published folder after each change. Nothing uploads automatically.</p>
+      <p>Attach timed tracks in Manage trips or with the GPX command. Use the local UTC offset for the date of the trip. Check the camera clock first. Approve zero if the clock was right. A matching EXIF zone also works when there’s no proposed correction. GPS and confirmed locations always win.</p>
       <p>Solid lines follow GPX. Dashes connect observations up to two hours apart. Shading indicates approximate uncertainty, scaled for visibility. Speed suggests walking or driving. A five-minute stay within 75 m counts as a stop. A break overnight may indicate a stay. Missing hours don’t count toward time spent.</p>
       <p>Play follows the selected trip or all visible trips, skipping recording gaps. Choose a segment to jump to it. Filters limit photos. The route gives context for each remaining trip.</p>
       <p>Places group photos within 100 m of a reference shot. An excursion, another trip or a two-hour gap starts a new visit. Profiles rank places by matching photos. Time covers observed visits. Pick a visit for its settings. I use the most common focal length, aperture and shutter speed. Ratings start from embedded metadata when available and stay private. Compare uses the original framing of each preview.</p>
@@ -38,8 +179,8 @@
       </div>
       <p id="demo-note" hidden>The demo camera runs 3 hours and 6 seconds fast. Only the ten phone photos contain GPS. All the images are synthetic.</p>
       <p>The reader appears below each preview. Videos have metadata only. Some raw files have no usable embedded preview.</p>
-      <p>Installed maps load from your library. Choose Online to request visible areas from OpenFreeMap. Start with --offline to disable online maps. The grid, pins and playback work outside a pack’s coverage. Restart the viewer after importing a pack.</p>
-      <p>To see new imports, reload this page. To stop the viewer, press Ctrl+C in the terminal.</p>
+      <p>Installed maps load from your library. Choose Online to request visible areas from OpenFreeMap. Offline mode disables online maps. The grid, pins and playback work outside a pack’s coverage.</p>
+      <p id="browser-guide">To see new imports, reload this page. To stop the viewer, press Ctrl+C in the terminal.</p>
       <form method="dialog"><button>Close</button></form>
     </dialog>
     <p id="status" role="status">Opening library…</p>

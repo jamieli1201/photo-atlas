@@ -23,6 +23,7 @@ jobs:
       - run: python -m playwright install chromium
       - run: python -m pip install "pytest-github-actions-annotate-failures>=0.3,<1"
       - run: python -m pytest -q -rfE
+      - run: photo-atlas app --self-test
       - run: photo-atlas doctor
       - run: photo-atlas demo --no-serve
       - run: photo-atlas demo --explorer --no-serve

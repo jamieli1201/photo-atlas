@@ -1,0 +1,490 @@
+"""Desktop session. Paths come from native pickers, never from page strings."""
+
+import importlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from contextlib import closing
+from importlib.metadata import requires
+from pathlib import Path
+from threading import RLock
+from uuid import uuid4
+
+from . import demo, gpx, library, model, packs, publisher, recovery, trips
+from .jobs import Job, progress
+
+TERMINAL = {"finished", "cancelled", "failed"}
+
+
+def atomic(path, data, check=None):
+    if path.is_symlink():
+        raise ValueError("Cannot save to a linked file.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        staged = Path(folder) / path.name
+        staged.write_text(data, encoding="utf8")
+        if check:
+            check(staged)
+        os.replace(staged, path)
+
+
+def privacy(root):
+    config = root / "publish.toml"
+    if config.is_symlink():
+        raise ValueError("Use a regular publish.toml file.")
+    return publisher.settings(config) if config.exists() else (1, [])
+
+
+def save_privacy(root, grid, zones):
+    if type(grid) not in (int, float) or not isinstance(zones, list):
+        raise ValueError("Check grid and privacy settings.")
+    text = f"grid_km = {grid}\n"
+    for zone in zones:
+        text += "\n[[zones]]\n"
+        for key in ("lat", "lon", "radius_m"):
+            value = zone.get(key)
+            if type(value) not in (int, float):
+                raise ValueError("Set the center and radius of each circle.")
+            text += f"{key} = {value}\n"
+    path = root / "publish.toml"
+    if path.exists():
+        publisher.settings(path)
+        atomic(root / "publish.previous.toml", path.read_text("utf8"))
+    atomic(path, text, publisher.settings)
+
+
+def install_ai(cuda):
+    if sys.prefix == sys.base_prefix or getattr(sys, "frozen", False):
+        raise ValueError("Use the included launcher to install AI in a private environment.")
+    # Install only the declared optional extra into this isolated environment.
+    options = (
+        ["--index-url", "https://download.pytorch.org/whl/" + ("cu126" if cuda else "cpu")]
+        if sys.platform == "win32"
+        else []
+    )
+    extra = [
+        r.split(";")[0].strip()
+        for r in requires("photo-atlas")
+        if re.search(r"""extra\s*==\s*['"]ai['"]""", r)
+    ]
+    if not extra:
+        raise ValueError("Relaunch from the extracted Photo Atlas folder to install AI.")
+    commands = [["torch==2.10.0", "torchvision==0.25.0", *options], extra]
+    for i, args in enumerate(commands):
+        progress(["Installing the local AI runtime", "Installing photo search"][i], i, 2)
+        with tempfile.TemporaryFile() as log:
+            process = subprocess.Popen(
+                [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", *args],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            try:
+                while process.poll() is None:
+                    progress()
+                    try:
+                        process.wait(0.3)
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait()
+            if process.returncode:
+                raise ValueError(
+                    "AI installation failed. Check disk space and internet, then retry with Python 3.12."
+                )
+    importlib.invalidate_caches()
+    if not model.available():
+        raise ValueError("Restart once to finish installing AI.")
+
+
+def check(root):
+    progress("Checking this computer")
+    report = model.doctor(root).splitlines()
+    lines = [
+        f"Python {platform.python_version()} · ready",
+        next(
+            (s.split(" · ")[0] + " · ready" for s in report if re.match(r"ExifTool \d", s)),
+            "Built-in photo reader active. ExifTool is optional.",
+        ),
+    ]
+    lines += [s for s in report if s.startswith("Torch ")]
+    for s in report:
+        if s.startswith("CUDA · "):
+            lines.append(
+                "NVIDIA · unavailable" if "unavailable" in s else s.replace("CUDA · ", "NVIDIA · ")
+            )
+        if s.startswith("MPS · "):
+            lines.append("Apple graphics · " + ("unavailable" if "unavailable" in s else "available"))
+    if not any(s.startswith("Torch ") for s in report):
+        lines.append("CPU available. Install AI to check NVIDIA and Apple acceleration.")
+    ready = any(s.startswith("AI · OpenCLIP") for s in report)
+    cached = any("SHA-256 verified" in s for s in report)
+    lines += [
+        "Photo search installed" if ready else "Optional AI tools missing or unavailable",
+        "Search model verified" if cached else "Search model missing or incomplete",
+        f"{len(packs.installed(root))} offline maps · {shutil.disk_usage(root).free / 1e9:.1f} GB free",
+    ]
+    return dict(lines=lines, fix=not (ready and cached))
+
+
+class Studio:
+    def __init__(self, root, native, preferences=None, offline=False, explicit=False):
+        self.native = native
+        self.preferences = preferences
+        self.pinned = offline
+        self.lock = RLock()
+        self.job = self.preview = self.temp = None
+        self.selected = {}
+        self.rows = []
+        self.sample = False
+        self.regions = {}
+        config = {}
+        if preferences and preferences.is_file() and not explicit:
+            try:
+                config = json.loads(preferences.read_text("utf8"))
+                requested = Path(config["root"])
+                if requested.is_absolute() and (requested / "atlas.sqlite3").is_file():
+                    root = requested
+                else:
+                    config = {}
+            except (ValueError, TypeError, OSError, KeyError):
+                config = {}
+        self.welcome = not config and not explicit
+        self.saved_offline = config.get("offline", False)
+        self.offline = offline or self.saved_offline
+        self.enabled = config.get("enabled", model.available())
+        self.home = root.resolve()
+        self.activate(self.home)
+
+    def activate(self, root):
+        with closing(library.connect(root)):
+            pass
+        self.invalidate()
+        self.root = root
+        self.rows = []
+        self.scan_id = None
+        self.selected.clear()
+        self.refresh()
+
+    def refresh(self):
+        self.maps = {p["id"]: p for p in packs.installed(self.root)}
+        self.ai = None
+        if self.enabled and model.available():
+            from .intelligence import Service
+
+            self.ai = Service(self.root, self.home, offline=True)
+
+    def remember(self):
+        if self.preferences and not self.welcome:
+            atomic(
+                self.preferences,
+                json.dumps(
+                    dict(
+                        root=str(self.home),
+                        enabled=self.enabled,
+                        offline=self.saved_offline if self.pinned else self.offline,
+                    )
+                ),
+            )
+
+    def invalidate(self):
+        self.preview = None
+        if self.temp:
+            self.temp.cleanup()
+            self.temp = None
+
+    def close(self):
+        if self.job:
+            self.job.control("cancel")
+            self.job.worker.join()
+        self.invalidate()
+
+    def busy(self):
+        return self.job and self.job.snapshot()["status"] not in TERMINAL
+
+    def info(self):
+        try:
+            grid, zones = privacy(self.root)
+            error = ""
+        except (ValueError, OSError) as exc:
+            grid, zones, error = 1, [], "Cannot read privacy settings. " + str(exc)
+        return dict(
+            welcome=self.welcome,
+            root=str(self.root),
+            offline=self.offline,
+            locked=self.pinned,
+            grid=grid,
+            zones=zones,
+            configError=error,
+            demo=self.sample,
+            mac=sys.platform == "darwin",
+            windows=sys.platform == "win32",
+            enabled=self.enabled,
+            tools=model.available(),
+            weights=model.weights(self.home).is_file(),
+            maps=[dict(name=p["name"], size=p["size"]) for p in self.maps.values()],
+        )
+
+    def handles(self, kind, paths):
+        result = []
+        for path in paths:
+            p = Path(path).expanduser().resolve()
+            key = uuid4().hex
+            self.selected[key] = (kind, p)
+            result.append(dict(key=key, name=str(p)))
+        return result
+
+    def paths(self, kind, keys):
+        result = []
+        for key in keys:
+            selected = self.selected.get(key)
+            if not selected or selected[0] != kind:
+                raise ValueError("Choose the file or folder again.")
+            if selected[1] not in result:
+                result.append(selected[1])
+        return result
+
+    def call(self, request):
+        action = request["action"]
+        if action == "status":
+            return self.job.snapshot() if self.job else {}
+        if action == "control":
+            if self.job and self.job.snapshot()["id"] == request.get("id"):
+                self.job.control(request["command"])
+            return {}
+        if action == "pick":
+            kind = request["kind"]
+            if kind not in ("folder", "library", "destination", "gpx", "pack", "config"):
+                raise ValueError("Unknown picker.")
+            return self.handles(kind, self.native.pick(kind))
+        if action == "cards":
+            return self.handles("folder", trips.cards())
+        if action == "info":
+            return self.info()
+        with self.lock:
+            if self.busy():
+                raise ValueError("Finish or cancel the current task first.")
+            if action == "library":
+                (path,) = self.paths("library", [request["key"]])
+                if any(p.suffix.lower() == ".photoslibrary" for p in [path, *path.parents]):
+                    raise ValueError("Choose a location outside Apple Photos.")
+                if not (path / "atlas.sqlite3").is_file() and any(path.iterdir()):
+                    path = path / "Photo Atlas Library"
+                if path.is_symlink() or (
+                    path.exists() and any(path.iterdir()) and not (path / "atlas.sqlite3").is_file()
+                ):
+                    raise ValueError("Choose an empty folder or an existing Atlas library.")
+                self.sample = False
+                self.activate(path.resolve())
+                self.home = self.root
+                self.remember()
+                return self.info()
+            if action == "settings":
+                if privacy(self.root) != (request["grid"], request["zones"]):
+                    save_privacy(self.root, request["grid"], request["zones"])
+                self.welcome = False
+                self.offline = self.pinned or bool(request["offline"])
+                self.enabled = bool(request["enabled"])
+                self.invalidate()
+                self.refresh()
+                self.remember()
+                return self.info()
+            if action == "home":
+                self.sample = False
+                self.activate(self.home)
+                return self.info()
+            if action == "config":
+                (path,) = self.paths("config", [request["key"]])
+                grid, zones = publisher.settings(path)
+                return dict(grid=grid, zones=zones)
+            names = {
+                "discover": "Finding photos",
+                "import": "Import",
+                "analyze": "Analysis",
+                "index": "Photo search",
+                "ai": "AI setup",
+                "check": "System check",
+                "demo": "Demo",
+                "albums": "Apple Photos",
+                "tracks": "GPS tracks",
+                "edit": "Organize trips",
+                "regions": "Map catalog",
+                "download": "Offline map",
+                "pack": "Offline map",
+                "xmp": "Sidecars",
+                "preview": "Public preview",
+                "export": "Export",
+            }
+            if action not in names:
+                raise ValueError("Unknown desktop action.")
+            if self.offline and action in ("download", "regions", "ai"):
+                raise ValueError("Turn off Offline only in Settings to download files.")
+            if action in ("import", "edit", "tracks", "index", "demo", "preview"):
+                self.invalidate()
+            self.job = Job(action, lambda: self.work(action, request))
+            return dict(id=self.job.snapshot()["id"], title=names[action])
+
+    def work(self, action, req):
+        root = self.root
+        if action == "discover":
+            self.rows = []
+            self.scan_id = None
+            rows, summary = trips.discover(root, self.paths("folder", req["keys"]))
+            self.rows = rows
+            self.scan_id = uuid4().hex
+            return dict(summary, scan=self.scan_id)
+        if action == "import":
+            scan = req.get("scan")
+            if scan and scan != getattr(self, "scan_id", None):
+                raise ValueError("Check the date range again.")
+            rows = self.rows if scan else []
+            if not rows and not req.get("apple"):
+                raise ValueError("Choose a folder or Apple Photos.")
+            return trips.ingest(
+                root,
+                rows,
+                req["groups"],
+                apple=req.get("apple"),
+                offline=self.offline,
+                refresh=bool(req.get("refresh")),
+                copy=bool(req.get("copy")),
+            )
+        if action == "albums":
+            return sorted(set(trips.photos_db().albums))
+        if action == "edit":
+            return trips.edit(
+                root,
+                req["operation"],
+                req["source"],
+                name=req.get("name"),
+                target=req.get("target"),
+                at=req.get("at"),
+            )
+        if action == "tracks":
+            return gpx.ingest(
+                root,
+                self.paths("gpx", req.get("keys", [])),
+                trips.title(req["trip"]),
+                req.get("offset") or None,
+                clear=bool(req.get("clear")),
+            )
+        if action == "analyze":
+            return library.analyze(root)
+        if action == "xmp":
+            return library.write_sidecars(root)
+        if action == "check":
+            return check(self.home)
+        if action == "ai":
+            if not model.available():
+                install_ai(req.get("cuda", False))
+            model.download(self.home, progress)
+            progress()
+            self.enabled = True
+            self.refresh()
+            self.remember()
+            return "Local search is ready. Choose Index photos to scan your previews."
+        if action == "index":
+            from . import intelligence
+
+            service = self.ai
+            if service is None or not model.weights(self.home).is_file():
+                raise ValueError("Enable and download AI in Settings first.")
+            if not service.lock.acquire(False):
+                raise ValueError("Wait for search to finish.")
+            try:
+                if not service.net:
+                    service.net = model.OpenCLIP(self.home, progress, offline=True)
+                intelligence.index(root, service.net, progress)
+            finally:
+                service.lock.release()
+            return "Photo search updated."
+        if action == "regions":
+            self.regions = packs.regions()
+            return sorted((k, n) for k, (n, _) in self.regions.items())
+        if action == "download":
+            size, url = self.regions[req["region"]]
+            if size != req["size"]:
+                raise ValueError("Check the download size again.")
+            with packs.fetch(url) as response:
+                if response.status != 200 or int(response.headers.get("Content-Length", size)) != size:
+                    raise ValueError("Map size changed. Refresh the list.")
+                result = packs.transfer(root, req["region"], response, size)
+            self.refresh()
+            return result
+        if action == "pack":
+            files = self.paths("pack", req["keys"])
+            result = [packs.import_pack(root, path) for path in files]
+            self.refresh()
+            return "\n".join(result)
+        if action == "demo":
+            base = self.home / ("sample-v7-ai" if req.get("signs") else "sample-v7")
+            if base.is_symlink():
+                raise ValueError("Choose a library without linked demo folders.")
+            progress("Creating sample trip", 0, 3)
+            demo.generate(base / "sources", explorer=True, ai=bool(req.get("signs")))
+            db = base / "library"
+            progress("Importing sample trip", 1, 3)
+            library.import_files(db, library.scan(base / "sources", db), trip="Demo trip")
+            progress("Adding return visit", 2, 3)
+            demo.explorer(base)
+            demo.offline(db)
+            self.activate(db)
+            self.sample = True
+            return "Demo ready."
+        if action == "preview":
+            return self.prepare(bool(req.get("routes")))
+        if action == "export":
+            (dest,) = self.paths("destination", [req["key"]])
+            if not self.preview or req["token"] != self.preview["token"]:
+                raise ValueError("Refresh the public preview before exporting.")
+            target = dest / "photo-atlas"
+            report = publisher.export(
+                root, target, routes=self.preview["routes"], expected=self.preview["stamp"]
+            )
+            try:
+                self.native.reveal(target)
+            except OSError:
+                report += " · Could not open the folder."
+            return report
+
+    def prepare(self, routes):
+        step, zones = privacy(self.root)
+        self.temp = tempfile.TemporaryDirectory(dir=self.root, prefix=".atlas-stage-")
+        stage = Path(self.temp.name)
+        with closing(library.connect(self.root)) as db, db:
+            db.execute("BEGIN")
+            report = publisher.build(db, stage, step, zones, routes)
+        data = json.loads((stage / "photos.json").read_text("utf8"))
+        warnings = []
+        if not zones:
+            warnings.append("No privacy zones. Check your home and other private places.")
+        size = sum(f.stat().st_size for f in stage.rglob("*") if f.is_file())
+        if size >= publisher.MAX_TOTAL * 0.85:
+            warnings.append("Close to the 300 MB limit. Consider fewer photos.")
+        near = [
+            i + 1
+            for i, p in enumerate(data["photos"])
+            if p["lat"] is not None
+            and any(recovery.distance(p, z) <= z["radius_m"] + max(1000, step * 1000) for z in zones)
+        ]
+        if near:
+            warnings.append("Near a private zone · photo " + ", ".join(map(str, near)))
+        token = uuid4().hex
+        self.preview = dict(token=token, routes=routes, stamp=(stage / publisher.STAMP).read_bytes())
+        return dict(data, token=token, warnings=warnings, report=report)
+
+    def image(self, path):
+        match = re.fullmatch(r"draft/([a-f0-9]{32})/([a-f0-9]{24}\.jpg)", path)
+        with self.lock:
+            if match and self.preview and self.preview["token"] == match[1]:
+                file = Path(self.temp.name) / "photos" / match[2]
+                if file.is_file() and not file.is_symlink():
+                    return file.read_bytes()

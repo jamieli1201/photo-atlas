@@ -92,7 +92,7 @@ def doctor(root):
     if tool:
         try:
             version = subprocess.run([tool, "-ver"], capture_output=True, text=True,
-                                     check=True, timeout=10).stdout.strip()
+                                     check=True, timeout=10, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)).stdout.strip()
             lines.append(f"ExifTool {version} · {tool}")
         except (OSError, subprocess.SubprocessError):
             lines.append("ExifTool · found but unavailable. Reinstall with " + fix)

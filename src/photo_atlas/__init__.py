@@ -1,1 +1,1 @@
-"""Photo Atlas V6."""
+"""Photo Atlas V7."""

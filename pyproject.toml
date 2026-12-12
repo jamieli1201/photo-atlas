@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "photo-atlas"
-version = "6.0.0"
+version = "7.0.0"
 description = "Local photo mapping, offline maps, aligned comparisons and private-by-default publishing"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,11 +17,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+desktop = ["pywebview==6.2.1", "osxphotos==0.78.3; sys_platform == 'darwin'"]
 ai = [
     "torch>=2.10,<3", "torchvision>=0.25,<1", "open-clip-torch==3.3.0",
     "opencv-python-headless>=4.10,<5", "numpy>=1.26,<3", "safetensors>=0.5,<1", "certifi>=2024.7",
 ]
 test = ["pytest>=8.4,<10", "playwright>=1.52,<2", "setuptools>=77"]
+
+[project.gui-scripts]
+photo-atlas-desktop = "photo_atlas.desktop:launch"
 
 [project.scripts]
 photo-atlas = "photo_atlas.__main__:main"

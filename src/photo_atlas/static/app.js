@@ -41,7 +41,7 @@ function showDetails(item) {
   el("public").hidden = item.kind !== "photo" || !item.has_preview;
   el("public").textContent = item.public ? "Public · Make private" : "Mark public";
   el("public").setAttribute("aria-pressed", String(item.public));
-  el("reason").textContent = item.reason;
+  el("reason").textContent = item.reason.replace(/anchors?/gi, "reference photos");
   el("confirm").hidden = !located(item) || item.confidence === "Verified";
   el("undo").hidden = !item.manual;
   el("edit").textContent = located(item) ? "Edit location" : "Set location";
@@ -90,6 +90,7 @@ function choose(index, center = true) {
   el("prev").disabled = index <= 0;
   el("next").disabled = index < 0 || index >= strip.length - 1;
   showDetails(item);
+  if (desktop) syncGrid(index);
   if (center && item && located(item)) focusMap(item);
   schedulePins();
 }
@@ -121,6 +122,7 @@ function showStrip(group = null) {
   });
   choose(strip.length ? 0 : -1, false);
   updateExplorer();
+  if (desktop) refreshDesktop();
 }
 
 function applyFilters() {
@@ -140,6 +142,7 @@ function applyFilters() {
     if (scope === "missing") return !located(item);
     return scope === "all" || scope === item.confidence;
   });
+  if (desktop && deskQuery) filtered = filtered.filter(p => [p.name,p.trip_label,p.camera,p.lens,p.taken].some(v => v?.toLowerCase().includes(deskQuery)));
   filtered = rankSelection(repeatSelection(filtered));
   places = filtered.filter(located);
   el("fit").disabled = !places.length;
@@ -148,6 +151,7 @@ function applyFilters() {
 }
 
 function resetView() {
+  if (desktop) { deskQuery = ""; el("find").value = ""; }
   clearRanking();
   resetExplorer();
   el("scope").value = "all";
@@ -193,7 +197,7 @@ function showClock() {
   el("delta").value = value === null ? "" : clockText(value);
   el("approve").textContent = applied ? "Update offset" : "Approve offset";
   el("revoke").hidden = !applied;
-  const notes = [group.photos + " photos", group.anchors + " GPS anchors"];
+  const notes = [group.photos + " photos", group.anchors + " GPS photos"];
   if (applied) notes.push("Approved " + clockText(group.approved));
   if (group.approximate) notes.push("Approximate · check each pin");
   if (group.proposal === null) {
@@ -240,6 +244,7 @@ async function persist(request) {
   pauseJourney();
   saving = true;
   const last = strip[selected]?.id;
+  const prior = selected;
   el("message").textContent = "Saving…";
   try {
     const response = await fetch("./review", {
@@ -255,7 +260,14 @@ async function persist(request) {
     applyFilters();
     const index = strip.findIndex(item => item.id === last);
     if (index >= 0) choose(index, false);
+    else if (desktop && strip.length) choose(Math.min(prior,strip.length-1), false);
     el("message").textContent = "Saved in this library.";
+    if (desktop) {
+      clearTimeout(savedTimer);
+      savedTimer = setTimeout(() => {
+        if (el("message").textContent === "Saved in this library.") el("message").textContent = "";
+      }, 1600);
+    }
   } catch {
     el("message").textContent = "Couldn’t verify the change. Reload to check.";
   } finally {
@@ -263,11 +275,27 @@ async function persist(request) {
   }
 }
 
+// The document may reload while requests from the previous viewer are
+// still draining. Retry only the read, never a review or a write.
+async function readCatalog() {
+  for (const delay of [0, 120, 400, 1000]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), delay === 0 ? 8000 : 60000);
+    try {
+      const response = await fetch("./catalog", {cache:"no-store", signal:controller.signal});
+      if (response.ok) return await response.json();
+      if (response.status < 500) break;
+    } catch (error) {
+      if (delay === 1000) throw error;
+    } finally { clearTimeout(timer); }
+  }
+  throw new Error("Catalog unavailable");
+}
+
 async function start() {
   el("help").onclick = () => el("help-panel").showModal();
-  const response = await fetch("./catalog");
-  if (!response.ok) throw new Error("Catalog unavailable");
-  const data = await response.json();
+  const data = await readCatalog();
   reader = data.reader;
   if (data.ai) setupAI();
   loadReview(data);
@@ -275,6 +303,7 @@ async function start() {
   el("demo-note").hidden = !data.demo;
   if (data.demo && data.tracks.length) el("demo-note").textContent =
     "Two synthetic visits. Approve +03:00:06 for Demo Camera to add ten track estimates.";
+  if (data.desktop) setupDesktop(data);
   if (!items.length) return;
   el("viewer").hidden = false;
   for (const name of [...new Set(items.map(item => item.camera || "Unknown"))].sort()) {
@@ -293,6 +322,7 @@ async function start() {
   el("confirm").onclick = () => persist({action: "confirm", id: strip[selected].id});
   el("undo").onclick = () => persist({action: "reset", id: strip[selected].id});
   el("edit").onclick = () => {
+    if (desktop) gridMode(false);
     const item = strip[selected];
     el("latitude").value = item.lat ?? "";
     el("longitude").value = item.lon ?? "";
@@ -323,7 +353,16 @@ async function start() {
   };
   setupExplorer();
   watchLayout();
-  resetView();
+  // First paint comes from the catalog, independent of restored form
+  // controls, viewport size, WebGL, or the previous review selection.
+  clearRanking();
+  resetExplorer();
+  for (const id of ["camera", "trip", "scope"]) el(id).selectedIndex = 0;
+  filtered = items.slice();
+  places = filtered.filter(located);
+  el("fit").disabled = !places.length;
+  showStrip();
+  fitMap();
   if (data.map) {
     try {
       await loadMap(event => {
@@ -338,6 +377,11 @@ async function start() {
   }
 }
 
-start().catch(() => {
+document.addEventListener("DOMContentLoaded", () => start().catch(error => {
+  console.error("Viewer startup failed", error);
+  const retry = document.createElement("button");
+  retry.textContent = "Retry";
+  retry.onclick = () => location.reload();
+  el("status").after(retry);
   el("status").textContent = "Couldn’t open this library. Restart Photo Atlas and reload.";
-});
+}));

@@ -8,6 +8,7 @@ from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
+from .jobs import progress
 from . import metadata as meta, recovery, gpx
 
 SCHEMA = """
@@ -96,7 +97,7 @@ def scan(folder: Path, library: Path):
                 yield path
 
 
-def import_files(root: Path, paths, force=False, *, folder=None, trip=None) -> Counter:
+def import_files(root: Path, paths, force=False, *, folder=None, trip=None, supplements=None, move=True) -> Counter:
     counts = Counter()
     reader = meta.preferred_reader()
     with closing(connect(root)) as db:
@@ -112,7 +113,7 @@ def import_files(root: Path, paths, force=False, *, folder=None, trip=None) -> C
             # Only an explicit --trip may move a previously assigned item.
             db.execute("""INSERT INTO membership(media_id,trip) SELECT id,? FROM media WHERE path=?
                           ON CONFLICT(media_id) DO UPDATE SET trip=excluded.trip WHERE ?""",
-                       (trip_id, str(path), bool(trip)))
+                       (trip_id, str(path), bool(trip and move)))
 
         def flush(batch):
             tags_by_path = meta.external_tags([entry[0] for entry in batch]) if reader == "ExifTool" else {}
@@ -126,6 +127,9 @@ def import_files(root: Path, paths, force=False, *, folder=None, trip=None) -> C
                         else:
                             used = "ExifTool"
                         fields = meta.normalize(tags)
+                        for key, value in (supplements or {}).get(path, {}).items():
+                            if key in ("lat","lon","taken","offset") and fields[key] is None:
+                                fields[key] = value
                         preview = meta.thumbnail(path, tags)
                         after = path.stat()
                         if (stat.st_size, stat.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
@@ -155,6 +159,7 @@ def import_files(root: Path, paths, force=False, *, folder=None, trip=None) -> C
 
         pending = []
         for path in paths:
+            progress()
             try:
                 stat = path.stat()
             except OSError as exc:
@@ -168,7 +173,7 @@ def import_files(root: Path, paths, force=False, *, folder=None, trip=None) -> C
                 if reader != "ExifTool" and path.suffix.lower() in meta.VIDEO:
                     expected = "Python QuickTime"
                 if tuple(previous) == (stat.st_size, stat.st_mtime_ns, expected):
-                    if trip:
+                    if trip and move:
                         with db:
                             assign(path)
                     counts["unchanged"] += 1
@@ -194,7 +199,9 @@ def analyze(root: Path) -> str:
     total, located, dated, cameras, videos = counts
     lines = [f"{total} items · {located} geotagged · {total-located} without GPS · "
              f"{dated} dated · {cameras} cameras · {videos} videos"]
+    progress("Comparing times and locations", 1, 3)
     report = review(root)
+    progress("Summarizing trips", 2, 3)
     if report["tracks"]:
         lines.append(f'{len(report["tracks"])} GPX files · {sum(bool(i.get("gpx")) for i in report["items"])} track estimates')
     for group in report["groups"]:
@@ -241,7 +248,8 @@ def write_sidecars(root: Path) -> str:
         degrees, minutes = divmod(units, 60 * 10**7)
         return f"{degrees},{minutes / 10**7:.7f}{directions[value < 0]}"
 
-    for row in rows:
+    for i, row in enumerate(rows):
+        progress("Writing confirmed locations", i, len(rows))
         doc = ElementTree.Element("x:xmpmeta", {"xmlns:x": "adobe:ns:meta/"})
         rdf = ElementTree.SubElement(doc, "rdf:RDF", {
             "xmlns:rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#"})
@@ -253,3 +261,35 @@ def write_sidecars(root: Path) -> str:
         with target.open("xb") as stream:
             ElementTree.ElementTree(doc).write(stream, encoding="utf-8", xml_declaration=True)
     return f"Wrote {len(rows)} sidecars in {output}"
+
+
+def large_preview(root, key):
+    """Return a larger, metadata-free display copy. Never send the source file."""
+    import io
+    from PIL import Image, ImageOps
+    with closing(sqlite3.connect(root / "atlas.sqlite3")) as db:
+        row = db.execute("SELECT path,size,modified FROM media WHERE id=? AND kind='photo'", (key,)).fetchone()
+    if not row:
+        return None
+    try:
+        path = Path(row[0])
+        stat = path.stat()
+        if path.is_symlink() or (stat.st_size, stat.st_mtime_ns) != row[1:]:
+            return preview(root, key)
+        if path.suffix.lower() == ".arw":
+            tags = meta.external_tags([path]).get(path) or meta.python_tags(path)
+            image = meta.raw_preview(path, meta.number(tags.get("Orientation")))
+            if image is None:
+                return preview(root, key)
+            image.thumbnail((4096,4096))
+        else:
+            with Image.open(path) as photo:
+                photo.thumbnail((4096,4096))
+                image = ImageOps.exif_transpose(photo)
+        out = io.BytesIO()
+        image = image.convert("RGB")
+        image.info.clear()
+        image.save(out, "JPEG", quality=93)
+        return out.getvalue()
+    except meta.IMAGE_ERRORS:
+        return preview(root, key)

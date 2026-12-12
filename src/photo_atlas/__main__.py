@@ -45,6 +45,9 @@ def main(argv=None):
                         help="location of the private library (default: ~/.photo-atlas)")
     commands = parser.add_subparsers(dest="command", required=True)
     packs.commands(commands)
+    desktop = commands.add_parser("app", help="open Photo Atlas in a native window")
+    desktop.add_argument("--self-test", action="store_true", help="test a temporary offline desktop library")
+    desktop.add_argument("--offline", action="store_true", help="disable online maps and downloads")
     ingest = commands.add_parser("import", help="scan a folder recursively")
     ingest.add_argument("folder", type=Path)
     ingest.add_argument("--trip", help="group phone and camera folders under one trip name")
@@ -78,6 +81,12 @@ def main(argv=None):
     root = args.library.expanduser().resolve()
     sample = args.command == "demo"
     try:
+        if args.command == "app":
+            from .desktop import launch, self_test
+            if args.self_test:
+                return self_test()
+            return launch(root, offline=args.offline, explicit=any(
+                a == "--library" or a.startswith("--library=") for a in (sys.argv[1:] if argv is None else argv)))
         if args.command == "maps":
             return packs.run(root, args)
         if args.command == "doctor":

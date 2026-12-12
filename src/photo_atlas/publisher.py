@@ -14,6 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 from PIL.TiffImagePlugin import IFDRational
 
+from .jobs import progress
 from . import library, metadata, recovery, server
 
 MAX_FILE = 50_000_000
@@ -293,6 +294,7 @@ def build(db, stage, step, zones, routes=False):
         original = originals.get(item["id"])
         if original is None:
             continue
+        progress("Preparing public photos", len(photos)+duplicates+blocked+skipped, len(originals))
         pin = rounded(item, step)
         risky = (item["confidence"] != "Verified" and
                  any(recovery.distance(h, z) <= z["radius_m"] + 600
@@ -360,7 +362,7 @@ def check_size(largest, total):
                          "Select fewer photos. Previous output unchanged.")
 
 
-def export(root: Path, output: Path, config=None, *, routes=False):
+def export(root: Path, output: Path, config=None, *, routes=False, expected=None):
     root = root.expanduser().resolve()
     output = output.expanduser()
     if output.is_symlink() or getattr(output, "is_junction", lambda: False)():
@@ -390,6 +392,9 @@ def export(root: Path, output: Path, config=None, *, routes=False):
             stage = Path(tmp) / "site"
             stage.mkdir()
             result = build(db, stage, step, zones, routes)
+            if expected is not None and (stage / STAMP).read_bytes() != expected:
+                raise ValueError("The selection or originals changed. Refresh the preview before export.")
+            progress("Checking public files", 1, 1)
             check_destination(output)
             backup = Path(tmp) / "old"
             if output.exists():

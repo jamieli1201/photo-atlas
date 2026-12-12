@@ -133,6 +133,7 @@ def size_text(n):
 
 
 def transfer(root, name, stream, size, progress=False):
+    from .jobs import progress as report
     base = folder(root)
     base.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(base).free < size:
@@ -145,6 +146,7 @@ def transfer(root, name, stream, size, progress=False):
         with staging.open("xb") as out:
             while chunk := stream.read(BLOCK):
                 received += len(chunk)
+                report("Saving offline map",received,size)
                 if received > size:
                     raise ValueError("Pack exceeds advertised size. Try again.")
                 out.write(chunk)
@@ -177,7 +179,7 @@ def import_pack(root, path):
 
 
 def fetch(url):
-    return urlopen(Request(url, headers={"User-Agent": "Photo-Atlas/6.0 (offline map downloader)",
+    return urlopen(Request(url, headers={"User-Agent": "Photo-Atlas/7.0 (offline map downloader)",
                                         "Accept-Encoding": "identity"}), timeout=60)
 
 

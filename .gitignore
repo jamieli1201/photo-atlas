@@ -36,3 +36,6 @@ public-atlas/
 *.part
 **/maps/
 !src/photo_atlas/static/offline/marker*.png
+!src/photo_atlas/static/atlas.png
+**/apple-originals/
+**/card-originals/

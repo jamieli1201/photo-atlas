@@ -51,6 +51,7 @@ async function searchPhotos(body, label) {
     ranking = new Map(data.results.map(([id, score], order) => [id, {score, order}]));
     resultLimit = 100;
     searchLabel = label;
+    if (desktop) { deskQuery = ""; panel.close(); gridMode(true); }
     el("ranking").hidden = false;
     if (body.like) el("query").value = "";
     applyFilters();

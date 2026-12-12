@@ -24,6 +24,7 @@ function packStyle(pack) {
     const layer = {id:"region-"+(layers.length + labels.length), source:"region", type,
       "source-layer":name, layout, paint, minzoom, filter:["==",["geometry-type"],filter]};
     (type === "symbol" ? labels : layers).push(layer);
+    return layer;
   }
   const width = (a,b) => ["interpolate",["linear"],["zoom"],5,a,16,b];
   for (const name of names) {
@@ -37,15 +38,31 @@ function packStyle(pack) {
     const fill = water ? "map-water" : green ? "map-green" : buildings ? "map-stone" :
       base ? "map-paper" : "map-area";
     add(name, "fill", {"fill-color":color(fill), "fill-opacity":water || base ? 1 : .76}, "Polygon");
-    if (roads) add(name, "line", {"line-color":color("map-edge"), "line-width":width(1,5.2)}, "LineString");
-    const line = {"line-color":color(water ? "map-river" : roads ? "bg" : "map-edge"),
-      "line-width":width(roads ? .65 : .5, roads ? 4 : 1.8)};
-    if (boundary) line["line-dasharray"] = [3,3];
-    add(name, "line", line, "LineString");
+    const kind = ["to-string",["coalesce",["get","class"],["get","kind"],["get","highway"],["get","type"],""]];
+    const trail = /trail|path/i.test(name) ? true : ["any",
+      ["in",kind,["literal",["path","footway","track","bridleway","cycleway","trail","pedestrian","steps"]]],
+      ["==",["get","name"],"Trail"]];
+    const major = ["in",kind,["literal",["motorway","trunk","primary","highway","major_road"]]];
+    if (roads) {
+      const line = (paint,filter,min=0) => {
+        const layer = add(name,"line",paint,"LineString",{"line-cap":"round","line-join":"round"},min);
+        layer.filter = ["all",layer.filter,filter];
+      };
+      line({"line-color":color("map-edge"),"line-width":width(.8,6.7)},["!",trail]);
+      line({"line-color":["case",major,color("road"),color("bg")],"line-width":width(.5,5)},["!",trail]);
+      line({"line-color":color("trail"),"line-width":width(.6,2.1),"line-dasharray":[2,2]},trail,9);
+    } else {
+      const contour = /contour|elevation|hillshade|terrain|relief/i.test(name);
+      if (contour) Object.assign(layers.at(-1).paint,{"fill-color":color("hill"),"fill-opacity":.17});
+      const line = {"line-color":color(water ? "map-river" : contour ? "hill" : "map-edge"),
+        "line-width":width(.5,water ? 2.6 : 1.3),"line-opacity":contour ? .35 : .91};
+      if (boundary) line["line-dasharray"] = [3,3];
+      add(name,"line",line,"LineString",{},contour?10:0);
+    }
     add(name, "circle", {"circle-radius":2.1,"circle-color":color("map-edge")}, "Point", {}, place ? 0 : 13);
-    const text = {"text-color":color("ink"), "text-halo-color":color("bg"), "text-halo-width":1.5};
+    const text = {"text-color":color("ink"), "text-halo-color":color("bg"), "text-halo-width":2};
     const layout = {"text-field":["to-string",["coalesce",["get","name:en"],["get","name_en"],
-      ["get","name"],["get","label"],""]], "text-font":["Noto Sans Regular"], "text-size":place ? 13 : 11,
+      ["get","name"],["get","label"],""]], "text-font":["Noto Sans Regular"], "text-size":place ? width(12,17) : 12,
       "text-max-width":10, "text-padding":5};
     add(name, "symbol", text, "Point", {...layout, "icon-image":"place-pin", "icon-size":place ? .8 : .6,
       "text-anchor":"top","text-offset":[0,.7],"icon-optional":true}, place ? 0 : 14);

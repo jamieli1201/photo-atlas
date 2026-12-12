@@ -262,7 +262,9 @@ def snapshot(db, columns, *, use_visual=True):
     items = []
     if use_visual:
         visual.attach(db, by_trip, fixes, revision)
+    from .jobs import progress
     for trip, trip_rows in by_trip.items():
+        progress()
         trip_groups = recover_trip(trip_rows, approvals, fixes, approximate)
         groups.extend(trip_groups)
         gpx.locate(trip_rows, tracks.get(trip), approvals, approximate, trip_groups)
