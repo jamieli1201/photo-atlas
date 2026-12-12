@@ -13,9 +13,14 @@ let selected = -1;
 let map;
 let offline = true;
 let queued = false;
+let groups = [];
+let revision;
+let saving = false;
+let reader = "";
 
 function displayDate(item) {
   if (!item.taken) return "Date unknown";
+  if (item.recorded !== item.taken) return item.taken.replace("T", "  ") + " · corrected";
   return item.taken.replace("T", "  ") + (item.offset ? " " + item.offset : "");
 }
 
@@ -36,7 +41,13 @@ function showDetails(item) {
   el("date").textContent = item ? displayDate(item) : "";
   const facts = el("facts");
   facts.replaceChildren();
+  el("review").hidden = !item;
+  el("position").hidden = true;
   if (!item) return;
+  el("reason").textContent = item.reason;
+  el("confirm").hidden = !located(item) || item.confidence === "Verified";
+  el("undo").hidden = !item.manual;
+  el("edit").textContent = located(item) ? "Edit location" : "Set location";
   const settings = [];
   if (item.focal) settings.push(item.focal + " mm");
   if (item.aperture) settings.push("f/" + item.aperture);
@@ -45,11 +56,14 @@ function showDetails(item) {
   }
   if (item.iso) settings.push("ISO " + item.iso);
   const values = {
+    Trip: item.trip_label,
+    Recorded: item.recorded !== item.taken ? item.recorded.replace("T", " ") : "",
     Camera: item.camera || "Unknown",
     Lens: item.lens,
     Exposure: settings.join(" · "),
     Duration: item.duration != null ? item.duration.toFixed(1) + " s" : "",
     GPS: located(item) ? item.lat.toFixed(5) + ", " + item.lon.toFixed(5) : "No GPS",
+    Confidence: item.confidence + (item.radius ? " · ~" + item.radius + " m radius" : ""),
     Reader: item.reader
   };
   for (const [name, value] of Object.entries(values)) {
@@ -93,7 +107,7 @@ function showStrip(group = null) {
     const button = document.createElement("button");
     button.setAttribute("aria-label", item.name + ", " + displayDate(item));
     button.setAttribute("aria-pressed", "false");
-    button.title = item.name;
+    button.title = item.name + " · " + item.confidence;
     const tile = document.createElement(item.has_preview ? "img" : "span");
     if (item.has_preview) {
       tile.alt = "";
@@ -112,8 +126,15 @@ function showStrip(group = null) {
 function applyFilters() {
   const scope = el("scope").value;
   const camera = el("camera").value;
-  filtered = items.filter(item => (!camera || (item.camera || "Unknown") === camera) &&
-    (scope === "all" || located(item) === (scope === "gps")));
+  const trip = el("trip").value;
+  filtered = items.filter(item => {
+    if (trip && String(item.trip) !== trip) return false;
+    if (camera && (item.camera || "Unknown") !== camera) return false;
+    if (scope === "review") return item.confidence !== "Verified";
+    if (scope === "gps") return located(item);
+    if (scope === "missing") return !located(item);
+    return scope === "all" || scope === item.confidence;
+  });
   places = filtered.filter(located);
   el("fit").disabled = !places.length;
   showStrip();
@@ -123,6 +144,7 @@ function applyFilters() {
 function resetView() {
   el("scope").value = "all";
   el("camera").value = "";
+  el("trip").value = "";
   applyFilters();
 }
 
@@ -241,10 +263,10 @@ function schedulePins() {
 async function loadMap() {
   const css = document.createElement("link");
   css.rel = "stylesheet";
-  css.href = "./maplibre-gl.css";
+  css.href = "./vendor/maplibre-gl.css";
   document.head.append(css);
-  const api = await import("./maplibre-gl.mjs");
-  api.setWorkerUrl(new URL("./maplibre-gl-worker.mjs", location.href).href);
+  const api = await import("./vendor/maplibre-gl.mjs");
+  api.setWorkerUrl(new URL("./vendor/maplibre-gl-worker.mjs", location.href).href);
   map = new api.Map({
     container: "map", style: {version: 8, sources: {}, layers: []},
     center: [0, 15], zoom: 1, dragRotate: false, pitchWithRotate: false
@@ -252,6 +274,11 @@ async function loadMap() {
   map.addControl(new api.NavigationControl({showCompass: false}));
   map.on("move", schedulePins);
   map.on("resize", schedulePins);
+  map.on("click", event => {
+    if (el("position").hidden) return;
+    el("latitude").value = event.lngLat.lat.toFixed(6);
+    el("longitude").value = nearby(event.lngLat.lng, 0).toFixed(6);
+  });
   map.on("error", event => {
     if (event.sourceId || !event.tile) {
       offline = true;
@@ -266,23 +293,144 @@ async function loadMap() {
   schedulePins();
 }
 
+function clockText(seconds) {
+  const n = Math.abs(seconds);
+  const parts = [Math.floor(n / 3600), Math.floor(n / 60) % 60, n % 60];
+  return (seconds < 0 ? "-" : "+") + parts.map(x => String(x).padStart(2, "0")).join(":");
+}
+
+function loadReview(data) {
+  const previous = groups[Number(el("group").value)];
+  items = data.items;
+  groups = data.groups;
+  revision = data.revision;
+  const pending = groups.filter(group => group.approved === null).length;
+  el("status").textContent = items.length
+    ? items.length + " items · " + items.filter(located).length + " mapped · " +
+      items.filter(item => item.confidence !== "Verified").length + " need review · Reader: " + reader
+    : "No items yet. Run photo-atlas import with your folder path, then reload.";
+  el("clocks").hidden = !groups.length;
+  el("clock-count").textContent = pending ? pending + " to review" : "Approved";
+  el("group").replaceChildren();
+  groups.forEach((group, index) => {
+    el("group").add(new Option(group.label + " · " + group.camera, String(index)));
+  });
+  const same = groups.findIndex(g => g.trip === previous?.trip && g.camera === previous.camera);
+  el("group").value = String(Math.max(0, same));
+  showClock();
+}
+
+function showClock() {
+  const group = groups[Number(el("group").value)];
+  if (!group) return;
+  const applied = group.approved !== null;
+  const value = group.approved ?? group.proposal;
+  el("delta").value = value === null ? "" : clockText(value);
+  el("approve").textContent = applied ? "Update offset" : "Approve offset";
+  el("revoke").hidden = !applied;
+  const notes = [group.photos + " photos", group.anchors + " GPS anchors"];
+  if (applied) notes.push("Approved " + clockText(group.approved));
+  if (group.proposal === null) {
+    notes.push("No reliable match. Enter a known error only.");
+  } else {
+    notes.push(group.matches + " matching bursts", "Suggested " + clockText(group.proposal));
+  }
+  const slope = applied ? group.active_slope : group.slope;
+  if (slope) notes.push("Drift " + (slope * 3600).toFixed(2) + " s/h");
+  notes.push("Positive = camera fast");
+  el("clock-note").textContent = notes.join(" · ");
+  el("evidence").replaceChildren();
+  for (const pair of group.evidence) {
+    const row = document.createElement("div");
+    for (const value of [pair.camera + " · " + pair.camera_time.replace("T", " "),
+                         pair.anchor + " · " + pair.anchor_time.replace("T", " "),
+                         clockText(pair.delta)]) {
+      const label = document.createElement("span");
+      label.textContent = value;
+      row.append(label);
+    }
+    el("evidence").append(row);
+  }
+}
+
+function saveClock(action) {
+  const group = groups[Number(el("group").value)];
+  const request = {action, trip: group.trip, camera: group.camera};
+  if (action === "approve") {
+    const match = /^([+-]?)(\d{1,2}):([0-5]\d):([0-5]\d)$/.exec(el("delta").value.trim());
+    if (!match) {
+      el("message").textContent = "Enter a clock error like +03:00:06 or -01:00:00.";
+      return;
+    }
+    request.seconds = (match[1] === "-" ? -1 : 1) *
+      (Number(match[2]) * 3600 + Number(match[3]) * 60 + Number(match[4]));
+  }
+  return persist(request);
+}
+
+async function persist(request) {
+  if (saving) return;
+  saving = true;
+  const last = strip[selected]?.id;
+  el("message").textContent = "Saving…";
+  try {
+    const response = await fetch("./review", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({...request, revision})
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      el("message").textContent = result.error || "Could not save. Reload to try again.";
+      return;
+    }
+    loadReview(result);
+    applyFilters();
+    const index = strip.findIndex(item => item.id === last);
+    if (index >= 0) choose(index, !!request.id);
+    el("message").textContent = "Saved in this library.";
+  } catch {
+    el("message").textContent = "Couldn’t verify the change. Reload to check.";
+  } finally {
+    saving = false;
+  }
+}
+
 async function start() {
   el("help").onclick = () => document.querySelector("dialog").showModal();
   const response = await fetch("./catalog");
   if (!response.ok) throw new Error("Catalog unavailable");
   const data = await response.json();
-  items = data.items;
+  reader = data.reader;
+  loadReview(data);
   el("library").textContent = data.demo ? "Demo library" : "Local library";
   el("demo-note").hidden = !data.demo;
-  el("status").textContent = items.length
-    ? items.length + " items · " + items.filter(located).length + " geotagged · Reader: " + data.reader
-    : "No items yet. Run photo-atlas import with your folder path, then reload.";
   if (!items.length) return;
   el("viewer").hidden = false;
   for (const name of [...new Set(items.map(item => item.camera || "Unknown"))].sort()) {
     el("camera").add(new Option(name, name));
   }
-  el("scope").onchange = el("camera").onchange = applyFilters;
+  const trips = new Map(items.map(item => [item.trip, item.trip_label]));
+  for (const [id, label] of trips) el("trip").add(new Option(label, String(id)));
+  el("scope").onchange = el("camera").onchange = el("trip").onchange = applyFilters;
+  el("group").onchange = showClock;
+  el("approve").onclick = () => saveClock("approve");
+  el("revoke").onclick = () => saveClock("revoke");
+  el("confirm").onclick = () => persist({action: "confirm", id: strip[selected].id});
+  el("undo").onclick = () => persist({action: "reset", id: strip[selected].id});
+  el("edit").onclick = () => {
+    const item = strip[selected];
+    el("latitude").value = item.lat ?? "";
+    el("longitude").value = item.lon ?? "";
+    el("map-hint").hidden = !map;
+    el("position").hidden = false;
+    el("latitude").focus();
+  };
+  el("cancel").onclick = () => { el("position").hidden = true; };
+  el("position").onsubmit = event => {
+    event.preventDefault();
+    return persist({action: "locate", id: strip[selected].id,
+      lat: el("latitude").valueAsNumber, lon: el("longitude").valueAsNumber});
+  };
   el("clear").onclick = () => showStrip();
   el("fit").onclick = fitMap;
   el("reset").onclick = resetView;

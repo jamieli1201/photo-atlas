@@ -1,46 +1,48 @@
-## 1. V1 Atlas
+## 1. Release
 
-Read-only folder import, SQLite metadata and previews, a local map linked to a chronological filmstrip, and an isolated synthetic demo.
+V2 Recovery extends V1 with trip-scoped clock proposals and approvals, timestamp evidence, GPS interpolation, confidence and radius, manual review, undo and explicit XMP output. Datasette was removed.
 
-## 2. File tree
+## 2. Tree
 
-- `pyproject.toml`, `README.md`, `HANDOFF.md`, `LICENSE`, `.gitignore`
-- `src/photo_atlas/` — `__init__.py`, `__main__.py`, `library.py`, `metadata.py`, `video.py`, `demo.py`, `server.py`
-- `src/photo_atlas/static/` — `index.html`, `style.css`, `app.js`
-- `tests/` — `test_atlas.py`, `test_viewer.py`
+- `pyproject.toml`, `setup.py`, `README.md`, `HANDOFF.md`, `.gitignore`, `LICENSE`
+- `src/photo_atlas/` — `__init__.py`, `__main__.py`, `demo.py`, `metadata.py`, `video.py`, `library.py`, `recovery.py`, `server.py`
+- `src/photo_atlas/static/` — `index.html`, `app.js`, `style.css`, `vendor/`
+- `tests/` — `test_atlas.py`, `test_recovery.py`, `test_viewer.py`
 - `.github/workflows/test.yml`
 
-## 3. Install, test and demo
+## 3. Install, test, demo
 
-In the repo with the README virtual environment active, run
+From the repo with the README virtual environment active
 
 ```sh
 python -m pip install -e ".[test]"
+python -c "import setup; setup.vendor()"
 python -m playwright install chromium
 python -m pytest -q
 photo-atlas demo
 ```
 
-Expect 12 passes with ExifTool or 11 passes and one skip without it. The demo opens 23 dated shots from two cameras, 10 with GPS and 13 without. Check a cluster, clear location, select a different phone shot, then filter to Demo Camera. The map should have zero pins. Reset and reload. Stop with Ctrl+C.
+The build environment blocked the npm archive. This ZIP contains the vendoring code and directory. The install step populates it, and the second command verifies presence or retries. Before publishing, commit both .mjs files, the CSS and LICENSE.txt in `src/photo_atlas/static/vendor/`.
+
+Expect 23 passes with ExifTool or 22 and one skip without it. On a fresh demo, check 23 items, 10 mapped. Approve +03:00:06 from five matches. Expect 20 mapped, 10 High, 3 Unknown and 13 needing review. Confirm one and reload. Remove approval to check that the confirmation persists.
 
 ## 4. Dependencies
 
-Python 3.11+, setuptools 77+, Pillow 12.2–13.x, pillow-heif 1.3–1.x, ExifRead 3.5–3.x. The datasette-maplibre 0.1a0 wheel supplies local MapLibre GL JS 6.17.0 assets. Optional ExifTool CLI on PATH. Tests use pytest 8.4–9.x and Playwright 1.52–1.x with Chromium.
+Python 3.11+, setuptools 77+, Pillow 12.2–13.x, pillow-heif 1.3–1.x, ExifRead 3.5–3.x. MapLibre GL JS 6.17.0 (BSD-3-Clause), optional ExifTool CLI, pytest 8.4–9.x and Playwright 1.52–1.x.
 
 ## 5. Decisions
 
-- Store preview bytes with each SQLite row for atomic updates.
-- Key by resolved path and skip unchanged size, mtime and reader. Use `import --refresh` to rebuild.
-- Serve only the viewer, catalog and previews on a random loopback URL to keep originals private.
-- Fetch OpenFreeMap Liberty for map context. Use a coordinate plot when unavailable.
-- Analyze reports coverage. Recovery, sidecar writing and public export are outside V1.
+- Add tables to existing SQLite libraries so original metadata stays intact.
+- Use named imports to join devices or split pre-V2 catalogs.
+- Compare burst starts across at least ten minutes. Reject competing offsets.
+- Search ±90 seconds around quarter-hour changes. Fit gradual drift only on long, consistent sequences.
+- Calculate estimates on read so clock removal immediately takes effect. Manual fixes have priority.
+- Match by model because V1 omitted serials. Reject stale writes using catalog revisions.
 
-## 6. Limits and verification
+## 6. Limits and checks
 
-The camera’s +03:00:06 error is intentional. Python video parsing covers common atoms only. Sony support uses EXIF and embedded JPEGs. The ARW test uses a TIFF fixture with an embedded JPEG.
-
-Local checks passed for editable packaging, demo, nine unittest cases and simulated control changes at two widths. Package downloads and socket binding were blocked. Pytest, ExifRead, HEIC, real ExifTool, live browser rendering, map tiles, physical Sony files and cross-platform CI remain unverified. The workflow installs dependencies and runs live Chromium with a stubbed map style on all three OSes.
+Heuristic radii, no extrapolation, no visual matching. Tested the synthetic trip within 2 m, original hashes, migration, HTTP in memory, mock UI controls against SQLite and vendoring with a synthetic archive. 20 unittest cases passed. Package fetching and local sockets were blocked. Live npm assets, ExifRead, HEIC, real ExifTool, pytest, real-browser rendering and three-platform CI remain unverified.
 
 ## 7. Suggested commit
 
-`Build Photo Atlas V1 with a read-only catalog, local map and synthetic demo`
+`Add trip-level clock review and GPS recovery, replace Datasette with local MapLibre assets`

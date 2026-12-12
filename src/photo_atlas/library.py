@@ -2,11 +2,13 @@
 import os
 import sqlite3
 import sys
+import tempfile
+from xml.etree import ElementTree
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
-from . import metadata as meta
+from . import metadata as meta, recovery
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS media (
@@ -26,6 +28,24 @@ CREATE TABLE IF NOT EXISTS media (
     CHECK((lat IS NULL) = (lon IS NULL))
 );
 CREATE INDEX IF NOT EXISTS by_time ON media(taken, name);
+CREATE TABLE IF NOT EXISTS trips (
+    id INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL, label TEXT NOT NULL
+);
+INSERT OR IGNORE INTO trips VALUES (1, 'legacy', 'Existing library');
+CREATE TABLE IF NOT EXISTS membership (
+    media_id INTEGER PRIMARY KEY REFERENCES media(id), trip INTEGER NOT NULL REFERENCES trips(id)
+);
+CREATE TABLE IF NOT EXISTS clocks (
+    trip INTEGER NOT NULL REFERENCES trips(id), camera TEXT NOT NULL,
+    seconds INTEGER NOT NULL, origin INTEGER NOT NULL, slope REAL NOT NULL,
+    PRIMARY KEY (trip, camera)
+);
+CREATE TABLE IF NOT EXISTS fixes (
+    media_id INTEGER PRIMARY KEY REFERENCES media(id), lat REAL NOT NULL, lon REAL NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS clear_replaced_fix AFTER UPDATE OF size, modified ON media
+WHEN old.size != new.size OR old.modified != new.modified
+BEGIN DELETE FROM fixes WHERE media_id = old.id; END;
 """
 PUBLIC_COLUMNS = """id, name, kind, taken, offset, lat, lon, camera, lens, focal,
                     aperture, shutter, iso, duration, reader, preview IS NOT NULL AS has_preview"""
@@ -38,6 +58,7 @@ def connect(root: Path) -> sqlite3.Connection:
         raise ValueError("Choose a library without a linked database.")
     db = sqlite3.connect(database, timeout=30)
     db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
     db.executescript(SCHEMA)
     return db
 
@@ -63,10 +84,24 @@ def scan(folder: Path, library: Path):
                 yield path
 
 
-def import_files(root: Path, paths, force=False) -> Counter:
+def import_files(root: Path, paths, force=False, *, folder=None, trip=None) -> Counter:
     counts = Counter()
     reader = meta.preferred_reader()
     with closing(connect(root)) as db:
+        trip_id = 1
+        if trip or folder:
+            label = trip or folder.name or "Imported folder"
+            key = "name:" + trip if trip else "folder:" + str(folder)
+            with db:
+                db.execute("INSERT OR IGNORE INTO trips(key, label) VALUES (?,?)", (key, label))
+                trip_id = db.execute("SELECT id FROM trips WHERE key=?", (key,)).fetchone()[0]
+
+        def assign(path):
+            # Only an explicit --trip may move a previously assigned item.
+            db.execute("""INSERT INTO membership(media_id,trip) SELECT id,? FROM media WHERE path=?
+                          ON CONFLICT(media_id) DO UPDATE SET trip=excluded.trip WHERE ?""",
+                       (trip_id, str(path), bool(trip)))
+
         def flush(batch):
             tags_by_path = meta.external_tags([entry[0] for entry in batch]) if reader == "ExifTool" else {}
             with db:
@@ -98,6 +133,7 @@ def import_files(root: Path, paths, force=False) -> Counter:
                     assignments = ", ".join(f"{k}=excluded.{k}" for k in record if k != "path")
                     db.execute(f"""INSERT INTO media ({columns}) VALUES ({placeholders})
                                ON CONFLICT(path) DO UPDATE SET {assignments}""", record)
+                    assign(path)
                     counts["indexed"] += 1
 
         pending = []
@@ -115,6 +151,9 @@ def import_files(root: Path, paths, force=False) -> Counter:
                 if reader != "ExifTool" and path.suffix.lower() in meta.VIDEO:
                     expected = "Python QuickTime"
                 if tuple(previous) == (stat.st_size, stat.st_mtime_ns, expected):
+                    if trip:
+                        with db:
+                            assign(path)
                     counts["unchanged"] += 1
                     continue
             pending.append((path, stat))
@@ -129,15 +168,29 @@ def import_files(root: Path, paths, force=False) -> Counter:
 
 
 def analyze(root: Path) -> str:
-    """V1 analyzes recorded metadata only, without estimating time or GPS."""
+    """Report original coverage and clock candidates without approving anything."""
     with closing(connect(root)) as db:
         counts = db.execute("""SELECT COUNT(*), COUNT(lat), COUNT(taken),
                                COUNT(DISTINCT NULLIF(camera,'')),
                                COUNT(CASE WHEN kind='video' THEN 1 END)
                                FROM media""").fetchone()
     total, located, dated, cameras, videos = counts
-    return (f"{total} items · {located} geotagged · {total-located} without GPS · "
-            f"{dated} dated · {cameras} cameras · {videos} videos")
+    lines = [f"{total} items · {located} geotagged · {total-located} without GPS · "
+             f"{dated} dated · {cameras} cameras · {videos} videos"]
+    report = review(root)
+    for group in report["groups"]:
+        seconds = group["approved"] if group["approved"] is not None else group["proposal"]
+        state = "approved" if group["approved"] is not None else "proposed"
+        summary = "insufficient evidence" if seconds is None else f"{seconds:+d}s {state}"
+        lines.append(f'{group["label"]} / {group["camera"]}: {summary}, {group["matches"]} matches')
+    lines.append(f'{sum(i["confidence"] != "Verified" for i in report["items"])} need review')
+    return "\n".join(lines)
+
+
+def review(root: Path, action=None):
+    with closing(connect(root)) as db, db:
+        db.execute("BEGIN IMMEDIATE" if action is not None else "BEGIN")
+        return recovery.report(db, PUBLIC_COLUMNS, action)
 
 
 def catalog(root: Path) -> list[dict]:
@@ -151,3 +204,33 @@ def preview(root: Path, media_id: int) -> bytes | None:
     with closing(sqlite3.connect(root / "atlas.sqlite3")) as db:
         row = db.execute("SELECT preview FROM media WHERE id=?", (media_id,)).fetchone()
         return row[0] if row else None
+
+
+def write_sidecars(root: Path) -> str:
+    """Explicit, separate output for manual and confirmed locations only."""
+    rows = [item for item in review(root)["items"] if item["manual"] and item["kind"] == "photo"]
+    if not rows:
+        return "No confirmed photo locations to write."
+    parent = root / "xmp"
+    if parent.is_symlink():
+        raise ValueError("Choose a library without a linked sidecar folder.")
+    parent.mkdir(exist_ok=True)
+    output = Path(tempfile.mkdtemp(prefix="confirmed-", dir=parent))
+
+    def coordinate(value, directions):
+        units = round(abs(value) * 60 * 10**7)
+        degrees, minutes = divmod(units, 60 * 10**7)
+        return f"{degrees},{minutes / 10**7:.7f}{directions[value < 0]}"
+
+    for row in rows:
+        doc = ElementTree.Element("x:xmpmeta", {"xmlns:x": "adobe:ns:meta/"})
+        rdf = ElementTree.SubElement(doc, "rdf:RDF", {
+            "xmlns:rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#"})
+        ElementTree.SubElement(rdf, "rdf:Description", {
+            "rdf:about": "", "xmlns:exif": "http://ns.adobe.com/exif/1.0/",
+            "exif:GPSLatitude": coordinate(row["lat"], "NS"),
+            "exif:GPSLongitude": coordinate(row["lon"], "EW")})
+        target = output / f'{row["id"]}-{Path(row["name"]).stem[:50]}.xmp'
+        with target.open("xb") as stream:
+            ElementTree.ElementTree(doc).write(stream, encoding="utf-8", xml_declaration=True)
+    return f"Wrote {len(rows)} sidecars in {output}"

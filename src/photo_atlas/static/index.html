@@ -17,7 +17,9 @@
     <dialog aria-labelledby="guide">
       <h2 id="guide">How it works</h2>
       <p>Choose a pin to see just those shots. Clear the location to return to the full selection. Pick a photo below to center its recorded location. Use the arrow keys in the filmstrip to move between photos.</p>
-      <p>Photos without GPS stay in the filmstrip. Dates follow each device’s recorded clock, with undated files last. V1 leaves clock errors and missing locations as recorded.</p>
+      <p>Camera clocks compares the first shots of independent bursts with geotagged phone photos. When there’s no recognized phone, another GPS camera can supply the anchors. Check the pairs before approving. A positive error means the camera ran fast. Enter a known error if the timing alone is ambiguous.</p>
+      <p>Approval corrects the timeline for that trip’s untagged camera photos. Atlas interpolates between nearby anchors, rejecting gaps over 20 minutes or speeds over 180 km/h. The radius is a rough allowance for time and motion. A detour can exceed it.</p>
+      <p>Verified means recorded GPS or a location you confirmed. Needs review includes every estimate and Unknown item. Edit coordinates to fix a position. Undo restores the current estimate or original GPS. All decisions stay in your library.</p>
       <p id="demo-note" hidden>The demo camera runs 3 hours and 6 seconds fast. Only the ten phone photos contain GPS. All the images are synthetic.</p>
       <p>The reader appears below each preview. Videos have metadata only. Some raw files have no usable embedded preview.</p>
       <p>Your catalog and thumbnails stay on this computer. The map requests visible areas from OpenFreeMap. A coordinate grid replaces the basemap if it’s unavailable.</p>
@@ -26,12 +28,31 @@
     </dialog>
     <p id="status" role="status">Opening library…</p>
     <div id="viewer" hidden>
+      <details id="clocks" hidden>
+        <summary>Camera clocks <span id="clock-count"></span></summary>
+        <div class="clock-form">
+          <label>Trip and camera<select id="group" autocomplete="off"></select></label>
+          <label>Clock error<input id="delta" placeholder="+00:00:00" autocomplete="off" aria-describedby="clock-note"></label>
+          <button id="approve" class="primary">Approve offset</button>
+          <button id="revoke" hidden>Remove approval</button>
+        </div>
+        <p id="clock-note"></p>
+        <div id="evidence"></div>
+      </details>
+      <p id="message" role="status"></p>
       <div class="filters">
+        <label>Trip<select id="trip" autocomplete="off"><option value="">All trips</option></select></label>
         <label>Location
           <select id="scope" autocomplete="off">
             <option value="all">All media</option>
             <option value="gps">With GPS</option>
             <option value="missing">Without GPS</option>
+            <option value="review">Needs review</option>
+            <option>Verified</option>
+            <option>High</option>
+            <option>Moderate</option>
+            <option>Low</option>
+            <option>Unknown</option>
           </select>
         </label>
         <label>Camera
@@ -56,6 +77,23 @@
             <h2 id="filename"></h2>
             <p id="date"></p>
             <dl id="facts"></dl>
+            <div id="review" hidden>
+              <p id="reason"></p>
+              <div class="actions">
+                <button id="confirm" class="primary">Confirm location</button>
+                <button id="edit">Edit location</button>
+                <button id="undo">Undo location</button>
+              </div>
+              <form id="position" hidden>
+                <label>Latitude<input id="latitude" type="number" min="-90" max="90" step="any" required></label>
+                <label>Longitude<input id="longitude" type="number" min="-180" max="180" step="any" required></label>
+                <p id="map-hint" hidden>Click the map to fill coordinates.</p>
+                <div class="actions">
+                  <button class="primary" id="save">Save location</button>
+                  <button id="cancel" type="button">Cancel</button>
+                </div>
+              </form>
+            </div>
           </div>
         </section>
       </div>

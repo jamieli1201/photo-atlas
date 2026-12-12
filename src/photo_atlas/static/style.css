@@ -148,6 +148,44 @@ dialog {
 }
 dialog::backdrop { background: var(--pin-shadow); }
 dialog p { margin: 13px 0; color: var(--secondary); }
+#clocks {
+  margin-top: 15px;
+  border: 1px solid var(--border);
+  background: var(--wash);
+  border-radius: var(--radius);
+  padding: 12px 15px;
+}
+#clocks summary { color: var(--accent); cursor: pointer; font-weight: 600; }
+#clock-count { margin-left: 8px; color: var(--secondary); font-size: .9rem; font-weight: 400; }
+#clock-note, #reason, #message, #evidence { color: var(--secondary); font-size: .88rem; overflow-wrap: anywhere; }
+#message:not(:empty), #clock-note, #reason { margin-top: 10px; }
+.clock-form, .actions { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.clock-form label, #position label { display: grid; gap: 4px; max-width: 100%; min-width: 0; }
+.clock-form select { min-width: 0; width: 100%; max-width: 26rem; }
+.clock-form input { width: 10rem; }
+input {
+  font: inherit;
+  font-size: 16px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 10px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ink);
+}
+button.primary { background: var(--accent); color: var(--bg); }
+button.primary:hover:enabled { background: var(--ink); }
+#evidence > div { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; border-top: 1px solid var(--border); padding: 6px 0; }
+#evidence:not(:empty) { margin-top: 12px; font-variant-numeric: tabular-nums; }
+#position { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+#position .actions, #map-hint { grid-column: 1 / -1; margin-top: 0; }
+@media (max-width: 600px) {
+  #evidence > div { display: flex; flex-direction: column; gap: 2px; }
+  .clock-form label { width: 100%; }
+  .filters #clear { grid-row: 3; }
+  .filters #reset { grid-row: 3; }
+}
 @media (max-width: 850px) {
   .stage { grid-template-columns: 1fr; }
   #map-shell { min-height: 40vh; }

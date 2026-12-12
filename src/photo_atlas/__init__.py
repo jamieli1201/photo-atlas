@@ -1,1 +1,1 @@
-"""Photo Atlas V1."""
+"""Photo Atlas V2 · Recovery."""

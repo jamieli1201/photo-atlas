@@ -1,14 +1,14 @@
-"""Read-only, loopback-only viewer. Never serve arbitrary paths or original files."""
+"""Loopback viewer. Only review decisions can be written, exclusively to SQLite."""
 import json
 import re
 import secrets
+import sqlite3
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import library, metadata
+from . import library, metadata, recovery
 
 ASSETS = Path(__file__).parent / "static"
 LOCAL = {"index.html": "text/html", "app.js": "text/javascript", "style.css": "text/css"}
@@ -17,24 +17,21 @@ MAP_FILES = {"maplibre-gl.mjs": "text/javascript", "maplibre-gl-worker.mjs": "te
 
 
 def map_assets() -> Path | None:
-    # Use only the distribution's pinned JS, worker and CSS. Do not start Datasette.
-    try:
-        dist = distribution("datasette-maplibre")
-    except PackageNotFoundError:
-        return None
-    folder = Path(dist.locate_file("datasette_maplibre/static"))
+    folder = ASSETS / "vendor"
     return folder if all((folder / name).is_file() for name in MAP_FILES) else None
 
 
 def resource(root: Path, assets: Path | None, name: str, demo: bool):
     if name == "catalog":
-        data = {"items": library.catalog(root), "reader": metadata.preferred_reader(),
+        data = {**library.review(root), "reader": metadata.preferred_reader(),
                 "map": assets is not None, "demo": demo}
         return "application/json", json.dumps(data, allow_nan=False).encode()
     if name in LOCAL:
         return LOCAL[name] + "; charset=utf-8", (ASSETS / name).read_bytes()
-    if name in MAP_FILES and assets:
-        return MAP_FILES[name], (assets / name).read_bytes()
+    if name.startswith("vendor/") and assets:
+        file = name.removeprefix("vendor/")
+        if file in MAP_FILES:
+            return MAP_FILES[file], (assets / file).read_bytes()
     match = re.fullmatch(r"thumb/([0-9]{1,18})\.jpg", name)
     if match:
         image = library.preview(root, int(match[1]))
@@ -57,8 +54,37 @@ def make_server(root: Path, demo=False, port=0):
             if not entry:
                 self.send_error(404)
                 return
-            mime, data = entry
-            self.send_response(200)
+            self.respond(200, *entry)
+
+        def do_POST(self):
+            host = f"127.0.0.1:{self.server.server_port}"
+            if (self.headers.get("Host") != host or self.path != prefix + "review"
+                    or self.headers.get("Origin") != "http://" + host):
+                self.send_error(403)
+                return
+            if self.headers.get_content_type() != "application/json":
+                self.send_error(415)
+                return
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 4096:
+                    self.send_error(413)
+                    return
+                action = json.loads(self.rfile.read(size))
+                if not isinstance(action, dict):
+                    raise ValueError("Expected a review action.")
+                result = library.review(root, action)
+                code = 200
+            except recovery.StaleReview as exc:
+                code, result = 409, {"error": str(exc)}
+            except (ValueError, RecursionError) as exc:
+                code, result = 400, {"error": str(exc)}
+            except sqlite3.Error:
+                code, result = 503, {"error": "Could not save. Reload and try again."}
+            self.respond(code, "application/json", json.dumps(result, allow_nan=False).encode())
+
+        def respond(self, code, mime, data):
+            self.send_response(code)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")

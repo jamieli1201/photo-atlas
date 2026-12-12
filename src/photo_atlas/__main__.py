@@ -13,8 +13,10 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     ingest = commands.add_parser("import", help="scan a folder recursively")
     ingest.add_argument("folder", type=Path)
+    ingest.add_argument("--trip", help="group phone and camera folders under one trip name")
     ingest.add_argument("--refresh", action="store_true", help="also re-read unchanged files")
     commands.add_parser("analyze", help="summarize recorded location and time coverage")
+    commands.add_parser("xmp", help="write confirmed photo locations to sidecars inside the library")
     for command, help_text in (("serve", "open your catalog"), ("demo", "create and open a separate demo")):
         viewer = commands.add_parser(command, help=help_text)
         viewer.add_argument("--no-browser", action="store_true")
@@ -30,15 +32,23 @@ def main(argv=None):
             root = root / "demo"
             source = root / "sources"
             demo.generate(source)
-            library.import_files(root / "library", library.scan(source, root / "library"))
+            library.import_files(root / "library", library.scan(source, root / "library"),
+                                 trip="Demo trip")
             root = root / "library"
         elif args.command == "import":
             folder = args.folder.expanduser().resolve()
             if not folder.is_dir() or folder.is_relative_to(root):
                 parser.error("Choose an existing media folder outside the library.")
             print("Reader:", metadata.preferred_reader(), flush=True)
-            counts = library.import_files(root, library.scan(folder, root), args.refresh)
+            trip = args.trip.strip() if args.trip is not None else None
+            if trip is not None and not 1 <= len(trip) <= 100:
+                parser.error("Use a trip name of 1–100 characters.")
+            counts = library.import_files(root, library.scan(folder, root), args.refresh,
+                                          folder=folder, trip=trip)
             print(", ".join(f"{count} {label}" for label, count in counts.items()) or "No supported media.")
+        elif args.command == "xmp":
+            print(library.write_sidecars(root))
+            return
         print(library.analyze(root))
         if args.command == "serve" or (sample and not args.no_serve):
             if not 0 <= args.port <= 65535:
