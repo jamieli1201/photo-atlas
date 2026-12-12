@@ -21,6 +21,9 @@ jobs:
       - run: python -m pytest -q tests/test_atlas.py tests/test_recovery.py tests/test_publisher.py
       - run: python -m pip install "numpy>=1.26,<3" "opencv-python-headless>=4.10,<5"
       - run: python -m playwright install chromium
+      - name: Diagnose catalog
+        if: runner.os == 'Windows'
+        run: python .github/diag.py
       - run: python -m pip install "pytest-github-actions-annotate-failures>=0.3,<1"
       - run: python -m pytest -q -rfE
       - run: photo-atlas doctor
