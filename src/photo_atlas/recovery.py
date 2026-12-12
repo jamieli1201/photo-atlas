@@ -1,4 +1,4 @@
-"""Time-only recovery. The raw media table is never updated by review operations."""
+"""Time recovery with optional visual evidence. The raw media table is never updated by review operations."""
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -6,6 +6,8 @@ from hashlib import file_digest, sha256
 from pathlib import Path
 import math
 from statistics import median
+
+from . import visual
 
 EPOCH = datetime(1970, 1, 1)
 MAX_OFFSET = 26 * 3600
@@ -37,10 +39,11 @@ def starts(rows):
     return events
 
 
-def detect(camera, phone):
+def detect(camera, phone, hint=None):
     """Find a distinct cluster of offsets across independent capture events."""
     shots, anchors = starts(camera), starts(phone)
-    if min(len(shots), len(anchors)) < 3:
+    minimum = 2 if hint is not None else 3
+    if min(len(shots), len(anchors)) < minimum:
         return None
     times = [t for t, _ in anchors]
     # Small clock errors occur around whole, half or quarter-hour zone jumps.
@@ -51,7 +54,7 @@ def detect(camera, phone):
         for ref, anchor in anchors[lo:hi]:
             delta = t - ref
             zone = round(delta / 900) * 900
-            if abs(delta - zone) <= 90:
+            if abs(delta - zone) <= 90 and (hint is None or hint == zone):
                 votes[zone].append((delta, t, item, anchor))
 
     ranked = []
@@ -61,7 +64,7 @@ def detect(camera, phone):
         for last, pair in enumerate(candidates):
             while pair[0] - candidates[first][0] > 20:
                 first += 1
-            if last - first >= 2:
+            if last - first + 1 >= minimum:
                 ranked.append((last - first + 1, candidates, first, last))
     if not ranked:
         return None
@@ -161,7 +164,7 @@ class Track:
                     reason=f'{a["name"]} → {b["name"]} · {gap}s · {speed:.1f} m/s')
 
 
-def recover_trip(rows, approvals, fixes):
+def recover_trip(rows, approvals, fixes, approximate=()):
     groups = []
     cameras = defaultdict(list)
     tagged = []
@@ -188,13 +191,25 @@ def recover_trip(rows, approvals, fixes):
         trip = shots[0]["trip"]
         anchors = [p for p in (phones or tagged) if p["camera"] != camera]
         track = Track(anchors)
-        clock = detect(shots, anchors) or {
+        pairs = visual.clock_pairs(shots, phones) if phones and any("visual" in s for s in shots) else []
+        zone = visual.hint(pairs)
+        burst = detect(shots, anchors)
+        conflict = burst and zone is not None and abs(zone - burst["proposal"]) > 300
+        clock = burst or (detect(shots, anchors, zone) if zone is not None else None) or {
             "proposal": None, "origin": 0, "slope": 0, "matches": 0, "evidence": []
         }
+        if pairs:
+            if conflict:
+                clock.update(proposal=None, slope=0, visual_warning="Clock signals disagree. Check the pairs.")
+            elif clock["proposal"] is None and zone is not None:
+                clock.update(proposal=zone, coarse=True)
+            clock.update(visual_pairs=pairs[:6], visual_count=len(pairs), visual_zone=zone)
         approved = approvals.get((trip, camera))
         clock.update(camera=camera, trip=trip, label=shots[0]["trip_label"], photos=len(shots),
                      anchors=len(anchors), approved=approved[0] if approved else None,
                      active_slope=approved[2] if approved else 0)
+        if (trip, camera) in approximate:
+            clock["approximate"] = True
         groups.append(clock)
         if not approved:
             continue
@@ -211,19 +226,25 @@ def recover_trip(rows, approvals, fixes):
                 continue
             if not item["manual"]:
                 track.estimate(item, corrected)
+                if clock.get("approximate") and item["lat"] is not None:
+                    # Visual-only offsets carry minutes of uncertainty. Do not
+                    # turn a coincidental same-second anchor into a precise pin.
+                    item.update(confidence="Low", radius=max(item["radius"], 300 * MAX_SPEED),
+                                reason="Approximate clock · confirm the location")
     return groups
 
 
-def snapshot(db, columns):
+def snapshot(db, columns, *, use_visual=True):
     rows = db.execute(f"""SELECT {columns}, COALESCE(trip,1) AS trip, size, modified
                           FROM media LEFT JOIN membership ON media.id=membership.media_id
                           ORDER BY taken IS NULL, taken, name, id""")
     trips = dict(db.execute("SELECT id,label FROM trips"))
     approvals = {(trip, cam): (sec, origin, slope) for trip, cam, sec, origin, slope in
                  db.execute("SELECT * FROM clocks ORDER BY trip,camera")}
+    approximate = {tuple(r) for r in db.execute("SELECT trip,camera FROM approximate_clocks")}
     fixes = {key: (lat, lon) for key, lat, lon in db.execute("SELECT * FROM fixes ORDER BY media_id")}
     marked = dict(db.execute("SELECT media_id,digest FROM public_photos ORDER BY media_id"))
-    revision = sha256(repr((approvals, fixes, marked)).encode())
+    revision = sha256(repr((approvals, sorted(approximate), fixes, marked)).encode())
     by_trip = defaultdict(list)
     for row in rows:
         revision.update(repr(tuple(row)).encode())
@@ -234,8 +255,12 @@ def snapshot(db, columns):
         by_trip[item["trip"]].append(item)
     groups = []
     items = []
+    if use_visual:
+        visual.attach(db, by_trip, fixes, revision)
     for trip_rows in by_trip.values():
-        groups.extend(recover_trip(trip_rows, approvals, fixes))
+        groups.extend(recover_trip(trip_rows, approvals, fixes, approximate))
+        for item in trip_rows:
+            visual.locate(item)
         items.extend(trip_rows)
     items.sort(key=lambda x: (x["taken"] is None, x["taken"], x["name"], x["id"]))
     return {"items": items, "groups": groups, "revision": revision.hexdigest()}
@@ -262,6 +287,17 @@ def report(db, columns, action=None):
             slope = group["slope"] if value == group["proposal"] else 0
             db.execute("INSERT OR REPLACE INTO clocks VALUES (?,?,?,?,?)",
                        (*key, value, group["origin"], slope))
+            if ((group.get("coarse") and value == group["proposal"]) or
+                    (group.get("approximate") and value == group["approved"])):
+                db.execute("INSERT INTO approximate_clocks VALUES (?,?)", key)
+    elif verb in ("dismiss", "restore"):
+        key, anchor = action.get("id"), action.get("anchor")
+        item = next((x for x in state["items"] if x["id"] == key), None)
+        if (type(key) is not int or type(anchor) is not int or not item or
+                not any(h["id"] == anchor for h in item.get("visual", []))):
+            raise ValueError("Choose a valid visual match.")
+        db.execute("UPDATE ai_checks SET dismissed=? WHERE photo=? AND anchor=?",
+                   (verb == "dismiss", key, anchor))
     elif verb in ("confirm", "locate", "reset", "publish", "unpublish"):
         key = action.get("id")
         item = next((x for x in state["items"] if x["id"] == key), None)

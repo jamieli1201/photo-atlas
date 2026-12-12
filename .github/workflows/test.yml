@@ -18,6 +18,9 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libimage-exiftool-perl
       - run: python -m pip install -e ".[test]"
+      - run: python -m pytest -q tests/test_atlas.py tests/test_recovery.py tests/test_publisher.py
+      - run: python -m pip install "numpy>=1.26,<3" "opencv-python-headless>=4.10,<5"
       - run: python -m playwright install chromium
       - run: python -m pytest -q
+      - run: photo-atlas doctor
       - run: photo-atlas demo --no-serve

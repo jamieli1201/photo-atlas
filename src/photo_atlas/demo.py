@@ -4,7 +4,7 @@ import random
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from PIL.TiffImagePlugin import IFDRational
 
 START = datetime(2026, 6, 18, 9, 0)
@@ -45,7 +45,22 @@ def scene(index: int) -> Image.Image:
     return image
 
 
-def generate(folder: Path):
+def landmark(index):
+    image = scene(index)
+    draw = ImageDraw.Draw(image)
+    rng = random.Random(index)
+    label = ["VALLEY LOOP", "TUNNEL VIEW", "EAGLE PEAK", "FALLS TRAIL", "NORTH DOME"][index]
+    for x in (150, 550):
+        draw.rectangle((x, 220, x + 22, 480), "#593f2a")
+    draw.rounded_rectangle((81, 98, 639, 328), 12, "#533c28", "#fffbe0", 6)
+    draw.text((360, 172), label, font=ImageFont.load_default(60), anchor="mm", fill="#fffbe0")
+    draw.line((105, 215, 615, 215), fill="#fffbe0", width=3)
+    draw.text((350, 270), f"Trail {index+1}     {rng.randint(2, 9)}.{index} mi    >",
+              font=ImageFont.load_default(40), anchor="mm", fill="#fffbe0")
+    return image
+
+
+def generate(folder: Path, *, ai=False):
     folder.mkdir(parents=True, exist_ok=True)
 
     def write(name, time, index, point=None):
@@ -65,14 +80,17 @@ def generate(folder: Path):
                            3: "E" if lon >= 0 else "W", 4: degrees(lon)}
         try:
             with path.open("xb") as stream:
-                scene(index).save(stream, "JPEG", quality=86, exif=exif)
+                image = landmark(index) if ai and index < 5 else scene(index)
+                if ai and point is None and index < 5:
+                    image = image.rotate(2).crop((28, 18, 700, 460))
+                image.save(stream, "JPEG", quality=86, exif=exif)
         except FileExistsError:
             pass
 
     for i, point in enumerate(STOPS):
         moment = START + timedelta(minutes=[0, 13, 47, 69, 94][i])
         write(f"Phone-{i+1}a", moment, i, point)
-        write(f"Phone-{i+1}b", moment + timedelta(seconds=70), i + 1, point)
+        write(f"Phone-{i+1}b", moment + timedelta(seconds=70), i + (30 if ai else 1), point)
         write(f"Camera-{i+1}a", moment + ERROR, i)
         write(f"Camera-{i+1}b", moment + ERROR + timedelta(seconds=35), i + 8)
     for i in range(3):

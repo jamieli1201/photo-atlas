@@ -1,1 +1,1 @@
-"""Photo Atlas V3 · Publisher."""
+"""Photo Atlas V4 · Intelligence."""

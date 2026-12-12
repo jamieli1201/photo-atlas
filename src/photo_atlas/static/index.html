@@ -7,6 +7,7 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
   <script src="./map.js" defer></script>
+  <script src="./ai.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -15,13 +16,19 @@
       <div class="brand"><h1>Photo Atlas</h1><span id="library"></span></div>
       <button id="help">How it works</button>
     </header>
-    <dialog aria-labelledby="guide">
+    <dialog id="help-panel" aria-labelledby="guide">
       <h2 id="guide">How it works</h2>
       <p>Choose a pin to see just those shots. Clear the location to return to the full selection. Pick a photo below to center its recorded location. Use the arrow keys in the filmstrip to move between photos.</p>
       <p>Camera clocks compares the first shots of independent bursts with geotagged phone photos. When there’s no recognized phone, another GPS camera can supply the anchors. Check the pairs before approving. A positive error means the camera ran fast. Enter a known error if the timing alone is ambiguous.</p>
       <p>Approval corrects the timeline for that trip’s untagged camera photos. Atlas interpolates between nearby anchors, rejecting gaps over 20 minutes or speeds over 180 km/h. The radius is a rough allowance for time and motion. A detour can exceed it.</p>
       <p>Verified means recorded GPS or a location you confirmed. Needs review includes every estimate and Unknown item. Edit coordinates to fix a position. Undo restores the current estimate or original GPS. All decisions stay in your library.</p>
       <p>Photos start private. Mark a photo public to include it in the next export. Choose Public photos to review your picks. Run photo-atlas export with a destination folder to make a static copy. Replace the published folder after each change. Nothing uploads automatically.</p>
+      <div id="ai-guide" hidden>
+        <p>Index photos downloads OpenCLIP once (1.71 GB). It reads local previews. Pause and resume at any time. Reindex after imports or location changes to find new pairs. Your photos and searches stay on this computer.</p>
+        <p>Search and Similar photos rank the current filters by visual similarity. The score is a comparison, not a probability. Clear search to return to the timeline.</p>
+        <p>Atlas checks matching features against a geometric transform. Numbered points identify the same details in each photo. Generic scenes and weak matches cannot supply a pin. A shared view can span a large distance. Ignore wrong pairs or set the pin yourself.</p>
+        <p>Matching phone photos may be minutes apart. They help distinguish time zones. Only burst timing estimates seconds and drift. Approval remains manual. Confirm visual-only locations to include those pins in an export.</p>
+      </div>
       <p id="demo-note" hidden>The demo camera runs 3 hours and 6 seconds fast. Only the ten phone photos contain GPS. All the images are synthetic.</p>
       <p>The reader appears below each preview. Videos have metadata only. Some raw files have no usable embedded preview.</p>
       <p>Your catalog and thumbnails stay on this computer. The map requests visible areas from OpenFreeMap. A coordinate grid replaces the basemap if it’s unavailable.</p>
@@ -30,6 +37,23 @@
     </dialog>
     <p id="status" role="status">Opening library…</p>
     <div id="viewer" hidden>
+      <section id="ai-tools" aria-label="Local photo search" hidden>
+        <form id="search-form" role="search">
+          <input id="query" type="search" placeholder="Search photos, e.g. deer at sunset" aria-label="Search by photo content" maxlength="180" autocomplete="off">
+          <button id="search" class="primary">Search</button>
+          <button id="clear-search" type="button" hidden>Clear search</button>
+        </form>
+        <div class="index-control">
+          <span id="ai-state" role="status"></span>
+          <progress id="progress" aria-label="Index progress" hidden></progress>
+          <button id="index">Index photos</button>
+        </div>
+        <div id="ranking" hidden>
+          <span id="result-label" role="status"></span>
+          <button id="more" hidden>Show more</button>
+        </div>
+        <p id="ai-error" role="alert"></p>
+      </section>
       <details id="clocks" hidden>
         <summary>Camera clocks <span id="clock-count"></span></summary>
         <div class="clock-form">
@@ -40,6 +64,7 @@
         </div>
         <p id="clock-note"></p>
         <div id="evidence"></div>
+        <div id="clock-visual" hidden></div>
       </details>
       <p id="message" role="status"></p>
       <div class="filters">
@@ -83,11 +108,24 @@
             <div id="review" hidden>
               <p id="reason"></p>
               <div class="actions">
+                <button id="similar" hidden>Similar photos</button>
                 <button id="public" aria-pressed="false">Mark public</button>
                 <button id="confirm" class="primary">Confirm location</button>
                 <button id="edit">Edit location</button>
                 <button id="undo">Undo location</button>
               </div>
+              <section id="match" hidden>
+                <h2>Visual evidence</h2>
+                <p id="match-note"></p>
+                <button id="compare" aria-label="Compare matching photos">
+                  <img id="candidate" alt=""><img id="reference" alt="">
+                </button>
+                <p id="strength"></p>
+                <div class="actions">
+                  <button id="cycle">Next match</button>
+                  <button id="dismiss">Ignore match</button>
+                </div>
+              </section>
               <form id="position" hidden>
                 <label>Latitude<input id="latitude" type="number" min="-90" max="90" step="any" required></label>
                 <label>Longitude<input id="longitude" type="number" min="-180" max="180" step="any" required></label>
@@ -112,6 +150,15 @@
         <div id="strip"></div>
       </section>
     </div>
+    <dialog id="comparison" aria-labelledby="compare-title">
+      <h2 id="compare-title">Matching details</h2>
+      <div id="pair"></div>
+      <p id="metrics"></p>
+      <form method="dialog" class="actions">
+        <button type="button" id="points" aria-pressed="true">Hide points</button>
+        <button>Close</button>
+      </form>
+    </dialog>
   </main>
 </body>
 </html>

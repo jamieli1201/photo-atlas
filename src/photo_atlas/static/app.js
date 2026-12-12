@@ -16,6 +16,7 @@ function displayDate(item) {
 }
 
 function showDetails(item) {
+  showVisual(item);
   const photo = el("preview");
   photo.hidden = !item?.has_preview;
   if (item?.has_preview) {
@@ -50,6 +51,7 @@ function showDetails(item) {
   }
   if (item.iso) settings.push("ISO " + item.iso);
   const values = {
+    Similarity: ranking?.has(item.id) ? ranking.get(item.id).score.toFixed(3) : "",
     Trip: item.trip_label,
     Recorded: item.recorded !== item.taken ? item.recorded.replace("T", " ") : "",
     Camera: item.camera || "Unknown",
@@ -93,7 +95,7 @@ function showStrip(group = null) {
   area = group;
   strip = area || filtered;
   el("clear").hidden = !area;
-  el("count").textContent = (area ? "At this location · " : "Timeline · ") +
+  el("count").textContent = (area ? "At this location · " : ranking ? "Results · " : "Timeline · ") +
     strip.length + (strip.length === 1 ? " item" : " items");
   const rail = el("strip");
   rail.replaceChildren();
@@ -124,12 +126,15 @@ function applyFilters() {
   filtered = items.filter(item => {
     if (trip && String(item.trip) !== trip) return false;
     if (camera && (item.camera || "Unknown") !== camera) return false;
+    if (scope === "visual") return !!item.visual?.length;
+    if (scope === "conflict") return !!item.conflict;
     if (scope === "review") return item.confidence !== "Verified";
     if (scope === "public") return item.public;
     if (scope === "gps") return located(item);
     if (scope === "missing") return !located(item);
     return scope === "all" || scope === item.confidence;
   });
+  filtered = rankSelection(filtered);
   places = filtered.filter(located);
   el("fit").disabled = !places.length;
   showStrip();
@@ -137,6 +142,7 @@ function applyFilters() {
 }
 
 function resetView() {
+  clearRanking();
   el("scope").value = "all";
   el("camera").value = "";
   el("trip").value = "";
@@ -173,6 +179,7 @@ function loadReview(data) {
 function showClock() {
   const group = groups[Number(el("group").value)];
   if (!group) return;
+  clockVisual(group);
   const applied = group.approved !== null;
   const value = group.approved ?? group.proposal;
   el("delta").value = value === null ? "" : clockText(value);
@@ -180,10 +187,12 @@ function showClock() {
   el("revoke").hidden = !applied;
   const notes = [group.photos + " photos", group.anchors + " GPS anchors"];
   if (applied) notes.push("Approved " + clockText(group.approved));
+  if (group.approximate) notes.push("Approximate · check each pin");
   if (group.proposal === null) {
-    notes.push("No reliable match. Enter a known error only.");
+    notes.push(group.visual_warning || "No reliable match. Enter a known error only.");
   } else {
-    notes.push(group.matches + " matching bursts", "Suggested " + clockText(group.proposal));
+    notes.push(group.coarse ? "Approximate zone from photos" : group.matches + " matching bursts",
+               "Suggested " + clockText(group.proposal));
   }
   const slope = applied ? group.active_slope : group.slope;
   if (slope) notes.push("Drift " + (slope * 3600).toFixed(2) + " s/h");
@@ -246,11 +255,12 @@ async function persist(request) {
 }
 
 async function start() {
-  el("help").onclick = () => document.querySelector("dialog").showModal();
+  el("help").onclick = () => el("help-panel").showModal();
   const response = await fetch("./catalog");
   if (!response.ok) throw new Error("Catalog unavailable");
   const data = await response.json();
   reader = data.reader;
+  if (data.ai) setupAI();
   loadReview(data);
   el("library").textContent = data.demo ? "Demo library" : "Local library";
   el("demo-note").hidden = !data.demo;

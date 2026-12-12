@@ -54,6 +54,78 @@ class ViewerTests(unittest.TestCase):
                 worker.join()
                 httpd.server_close()
 
+    def test_intelligence_controls(self):
+        from unittest.mock import patch
+        from test_intelligence import Stub, np
+        from photo_atlas import intelligence, model
+        if np is None:
+            self.skipTest("V4 fixtures need NumPy and OpenCV")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(model, "available", return_value=True):
+            root = Path(tmp)
+            demo.generate(root / "photos", ai=True)
+            db = root / "db"
+            library.import_files(db, library.scan(root / "photos", db))
+            net = Stub()
+            net.images = lambda images: np.tile([1., 0.], (len(images), 1))
+            service = intelligence.Service(db, net=net)
+            with patch.object(intelligence, "Service", return_value=service):
+                httpd, url = server.make_server(db)
+            worker = threading.Thread(target=httpd.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch()
+                    try:
+                        page = browser.new_page()
+                        errors = []
+                        page.on("pageerror", lambda exc: errors.append(str(exc)))
+                        page.route("https://tiles.openfreemap.org/**", lambda route: route.fulfill(
+                            json={"version": 8, "sources": {}, "layers": []}))
+                        page.goto(url)
+                        expect(page.locator("#search")).to_be_disabled()
+                        page.locator("#index").click()
+                        expect(page.locator("#ai-state")).to_have_text("23 / 23 indexed", timeout=45000)
+                        for width in [1280, 390]:
+                            page.set_viewport_size(dict(width=width, height=840))
+                            page.locator("#query").fill("deer")
+                            page.locator("#search").click()
+                            expect(page.locator("#result-label")).to_contain_text("23 of 23")
+                            scope = page.locator("#scope")
+                            page.locator("#camera").select_option("Demo Camera")
+                            expect(page.locator("#strip button")).to_have_count(13)
+                            scope.select_option("conflict")
+                            expect(page.locator("#strip button")).to_have_count(0)
+                            scope.select_option("visual")
+                            expect(page.locator("#match")).to_be_visible()
+                            page.locator("#compare").click()
+                            expect(page.locator("#pair img")).to_have_count(2)
+                            page.locator("#points").click()
+                            expect(page.locator("#points")).to_have_attribute("aria-pressed", "false")
+                            page.locator("#points").click()
+                            page.locator("#comparison form button:last-child").click()
+                            page.locator("#dismiss").click()
+                            expect(page.locator("#dismiss")).to_have_text("Restore match")
+                            page.locator("#dismiss").click()
+                            expect(page.locator("#dismiss")).to_have_text("Ignore match")
+                            page.locator("#similar").click()
+                            expect(page.locator("#result-label")).to_contain_text("Similar to")
+                            scope.select_option("all")
+                            expect(page.locator("#strip button")).to_have_count(12)
+                            page.locator("#clear-search").click()
+                            expect(page.locator("#strip button")).to_have_count(13)
+                            page.locator("#reset").click()
+                            page.reload()
+                            expect(page.locator("#strip button")).to_have_count(23)
+                            expect(page.locator("#query")).to_have_value("")
+                            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                        self.assertEqual(errors, [])
+                    finally:
+                        browser.close()
+            finally:
+                httpd.shutdown()
+                worker.join()
+                httpd.server_close()
+
     def pins(self, page, count):
         page.wait_for_function("""n => {
           const box = document.getElementById("pins").getBoundingClientRect();
@@ -145,9 +217,9 @@ class ViewerTests(unittest.TestCase):
         self.pins(page, 0)
         scope.select_option("all")
         page.locator("#help").click()
-        expect(page.locator("dialog")).to_be_visible()
+        expect(page.locator("dialog[aria-labelledby=guide]")).to_be_visible()
         page.get_by_role("button", name="Close", exact=True).click()
-        expect(page.locator("dialog")).to_be_hidden()
+        expect(page.locator("dialog[aria-labelledby=guide]")).to_be_hidden()
         for mode, count in [("gps", 10), ("missing", 13), ("all", 23)]:
             scope.select_option(mode)
             expect(film).to_have_count(count)

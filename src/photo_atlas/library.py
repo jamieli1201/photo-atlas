@@ -40,6 +40,11 @@ CREATE TABLE IF NOT EXISTS clocks (
     seconds INTEGER NOT NULL, origin INTEGER NOT NULL, slope REAL NOT NULL,
     PRIMARY KEY (trip, camera)
 );
+CREATE TABLE IF NOT EXISTS approximate_clocks (
+    trip INTEGER NOT NULL, camera TEXT NOT NULL,
+    PRIMARY KEY (trip, camera),
+    FOREIGN KEY(trip, camera) REFERENCES clocks(trip, camera) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS fixes (
     media_id INTEGER PRIMARY KEY REFERENCES media(id), lat REAL NOT NULL, lon REAL NOT NULL
 );

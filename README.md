@@ -1,64 +1,78 @@
-# Photo Atlas · V3 Publisher
+# Photo Atlas · V4 Intelligence
 
-I use Photo Atlas to put my phone and camera photos on the same map. I can check a camera’s clock, fix missing locations and build a separate gallery from the photos I pick.
+I map photos from a trip, correct camera clocks against my phone and choose what goes public. Optional local AI lets me search by subject, find similar photos across trips and compare possible locations.
 
 ## SETUP
 
-I start in the unzipped repo with Python 3.11 or newer. In a new terminal I repeat the activation or Path line.
+I start in the unzipped folder. The base app needs Python 3.11+. I use Python 3.12 for AI.
 
-### Mac, including Apple Silicon
+### Apple Silicon Mac
 
 ```sh
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e .
 photo-atlas demo
 ```
 
-Optional ExifTool with Homebrew
+Optional ExifTool
 
 ```sh
 brew install exiftool
 ```
 
+Optional AI with Apple MPS
+
+```sh
+python -m pip install torch==2.10.0 torchvision==0.25.0
+python -m pip install -e ".[ai]"
+photo-atlas doctor
+photo-atlas demo --ai
+```
+
 ### Windows PowerShell
 
 ```powershell
-py -3 -m venv .venv
+py -3.12 -m venv .venv
 $env:Path = "$PWD\.venv\Scripts;" + $env:Path
 python -m pip install -e .
 photo-atlas demo
 ```
 
-Optional ExifTool with WinGet
+Optional ExifTool
 
 ```powershell
 winget install --id OliverBetz.ExifTool -e
 ```
 
-I reopen the terminal after installing ExifTool. The viewer shows the active reader. V3 runs on CPU. Optional GPU support starts in V4.
+Optional AI with NVIDIA CUDA and a current driver
 
-The demo uses a separate library. Under **Camera clocks**, I check five matches and approve +03:00:06. Ten more photos appear on the map and three stay Unknown. Ctrl+C stops the viewer.
+```powershell
+python -m pip install torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cu126
+python -m pip install -e ".[ai]"
+photo-atlas doctor
+photo-atlas demo --ai
+```
+
+I stop each demo with Ctrl+C. In a new terminal I repeat the activation or Path line. The first AI run downloads a 1.71 GB OpenCLIP model. Doctor reports it missing until then. CPU works when GPU acceleration is unavailable.
 
 ## My four commands
 
 ```text
-photo-atlas import "path/to/trip" --trip "Yosemite 2026"
-photo-atlas analyze
+photo-atlas import "path/to/photos" --trip "Yosemite"
+photo-atlas index
 photo-atlas serve
 photo-atlas export exports/photo-atlas
 ```
 
-I give separate phone and camera folders the same trip name. Analyze summarizes the clock evidence. I review estimates under **Needs review**, confirm or edit pins, then choose **Mark public** on each photo I want. I check **Public photos** before exporting.
+I give both devices the same trip name. I skip index without AI. I can also index, pause and resume inside the viewer. I update the index after imports or fixes. Search ranks my filtered photos. Similar photos excludes the starting shot.
+
+I use `photo-atlas analyze` for a summary. I check the matching details and clock evidence before approving an offset. A shared view can span minutes or kilometers. I confirm or fix uncertain pins. Videos have metadata only. Sony ARW uses embedded previews. JPEG and HEIC work directly.
 
 ## Privacy and limits
 
-My originals stay untouched. SQLite, previews and decisions live in `~/.photo-atlas`. Only `photo-atlas xmp` writes sidecars, inside the library.
+I keep my database, previews and model in `~/.photo-atlas`. Originals stay untouched. Only `photo-atlas xmp` writes sidecars inside the library.
 
-I copy `publish.example.toml` to `~/.photo-atlas/publish.toml` and set my private circles there. Without zones I get a warning. With zones, Atlas skips unlocated photos and checks original, current and rounded positions plus estimated uncertainty. The default grid is about 1 km. Estimates can be wrong. Landmarks, dates and camera details can still identify a place.
+I copy `publish.example.toml` to `~/.photo-atlas/publish.toml` and set exclusion circles. With zones, unlocated photos stay out. I confirm visual-only pins before publishing. I review **Public photos** and replace the whole published folder. JPEGs omit GPS. The map uses a 1 km grid by default. Images and older commits can still reveal places.
 
-I publish only the export folder. It contains resized JPEGs without GPS tags, a map with rounded pins and gallery files. I replace the entire published folder after changes. Old commits or caches may retain earlier photos.
-
-MapLibre GL JS 6.17.0 (BSD-3-Clause) ships in `src/photo_atlas/static/vendor/`. OpenFreeMap receives visible-area requests. The public gallery also uses Google Fonts. The local viewer has a coordinate grid fallback.
-
-I import JPEG, HEIC and Sony ARW with embedded previews. MOV and MP4 are metadata only. I separate identical camera models into different trips. Gaps over 20 minutes block interpolation.
+MapLibre GL JS 6.17.0 (BSD-3-Clause) ships locally. OpenFreeMap receives map-area requests. The public gallery uses Google Fonts.

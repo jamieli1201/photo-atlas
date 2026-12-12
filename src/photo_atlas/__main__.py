@@ -1,9 +1,42 @@
 """Command line entry points for Photo Atlas."""
 import argparse
 import sqlite3
+import sys
 from pathlib import Path
 
-from . import demo, library, metadata, publisher, server
+from . import demo, library, metadata, publisher, server, model
+
+
+def run_index(root, cache):
+    from . import intelligence
+    if not model.available():
+        raise ValueError("Install local AI with " + model.INSTALL)
+    done, total = intelligence.counts(root)
+    if not total:
+        raise ValueError("Import photos with previews first.")
+    last = None
+
+    def progress(phase, completed, count):
+        nonlocal last
+        percent = int(100 * completed / max(count, 1))
+        if (phase, percent) == last:
+            return
+        if last and last[0] != phase:
+            print(file=sys.stderr)
+        last = (phase, percent)
+        bar = "#" * (percent // 5)
+        print(f"\r{phase} [{bar:<20}] {completed}/{count}  ", end="", file=sys.stderr, flush=True)
+
+    try:
+        print(f"{done} of {total} photos already embedded.")
+        net = model.OpenCLIP(cache, progress)
+        intelligence.index(root, net, progress)
+        print(f"\nIndex complete on {net.device.upper()}.")
+    except KeyboardInterrupt:
+        print("\nPaused. Repeat this command to resume.", file=sys.stderr)
+        raise SystemExit(130)
+    except (ImportError, RuntimeError, OSError) as exc:
+        raise ValueError(f"Indexing failed: {exc}. Run photo-atlas doctor.") from exc
 
 
 def main(argv=None):
@@ -15,6 +48,8 @@ def main(argv=None):
     ingest.add_argument("folder", type=Path)
     ingest.add_argument("--trip", help="group phone and camera folders under one trip name")
     ingest.add_argument("--refresh", action="store_true", help="also re-read unchanged files")
+    commands.add_parser("doctor", help="check local readers, acceleration and model cache")
+    commands.add_parser("index", help="download OpenCLIP once and build or resume the local index")
     commands.add_parser("analyze", help="summarize recorded location and time coverage")
     export = commands.add_parser("export", help="build a static gallery of marked photos")
     export.add_argument("out_folder", type=Path)
@@ -25,19 +60,29 @@ def main(argv=None):
         viewer.add_argument("--no-browser", action="store_true")
         viewer.add_argument("--port", type=int, default=0, help="default: choose an available port")
         if command == "demo":
+            viewer.add_argument("--ai", action="store_true", help="index an additional demo with matching signs")
             viewer.add_argument("--no-serve", action="store_true", help="generate and analyze only")
 
     args = parser.parse_args(argv)
     root = args.library.expanduser().resolve()
     sample = args.command == "demo"
     try:
+        if args.command == "doctor":
+            print(model.doctor(root))
+            return
+        if args.command == "index":
+            run_index(root, root)
+            return
         if sample:
-            root = root / "demo"
+            cache = root
+            root = root / ("demo-ai" if args.ai else "demo")
             source = root / "sources"
-            demo.generate(source)
+            demo.generate(source, ai=args.ai)
             library.import_files(root / "library", library.scan(source, root / "library"),
                                  trip="Demo trip")
             root = root / "library"
+            if args.ai:
+                run_index(root, cache)
         elif args.command == "import":
             folder = args.folder.expanduser().resolve()
             if not folder.is_dir() or folder.is_relative_to(root):

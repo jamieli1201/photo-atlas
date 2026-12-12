@@ -157,12 +157,22 @@ def build(db, stage, step, zones):
         "SELECT id,path,lat,lon,digest FROM media JOIN public_photos ON media_id=id WHERE kind='photo'")}
     photos = []
     skipped = blocked = total = 0
-    for item in recovery.snapshot(db, library.PUBLIC_COLUMNS)["items"]:
+    # Keep the public map independent of AI-only pins. In an indexed library,
+    # also use strong visual evidence to withhold potential zone conflicts.
+    from . import visual
+    timeline = recovery.snapshot(db, library.PUBLIC_COLUMNS, use_visual=False)["items"]
+    if zones:
+        fixes = {i["id"]: (i["lat"], i["lon"]) for i in timeline if i["manual"]}
+        visual.attach(db, {0: timeline}, fixes, hashlib.sha256())
+    for item in timeline:
         original = originals.get(item["id"])
         if original is None:
             continue
         pin = rounded(item, step)
-        if excluded(item, original, pin, zones):
+        risky = (item["confidence"] != "Verified" and
+                 any(recovery.distance(h, z) <= z["radius_m"] + 600
+                     for h in visual.usable(item) for z in zones))
+        if risky or excluded(item, original, pin, zones):
             blocked += 1
             continue
         try:
