@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleDisplayName</key>
+	<string>Photo Atlas</string>
 	<key>CFBundleExecutable</key>
 	<string>PhotoAtlas</string>
 	<key>CFBundleIconFile</key>
@@ -13,9 +15,13 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>7.0.0</string>
+	<string>8.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>7</string>
+	<string>8.0.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Request selected original photos from Apple Photos.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPhotosLibraryUsageDescription</key>

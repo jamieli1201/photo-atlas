@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Photo Atlas</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="./atlas.png">
   <link rel="stylesheet" href="./style.css">
   <script src="./viewer.js" defer></script>
 </head>
@@ -100,6 +100,19 @@
           <div id="health" hidden>
             <h3>System check</h3><p id="check-report">Check the photo reader, graphics processor, local search and offline maps.</p>
             <div class="actions"><button id="check">Run check</button><button id="fix" hidden>Fix AI setup</button></div>
+            <section id="updates">
+              <h3>Photo Atlas <span id="app-version"></span></h3>
+              <label><input id="allow-updates" type="checkbox">Allow manual update checks</label>
+              <p id="update-hint">Check GitHub for stable releases. Nothing installs automatically.</p>
+              <div class="actions"><button id="check-update" disabled>Check for updates</button></div>
+              <p id="update-result" role="status"></p>
+              <section id="release" hidden>
+                <h4>Release notes</h4>
+                <div id="release-notes" tabindex="0" aria-label="Release notes"></div>
+                <details><summary>Expected SHA-256</summary><code id="expected-sum"></code></details>
+                <button id="download-update" disabled>Download and verify</button>
+              </section>
+            </section>
           </div>
           <div class="actions"><button id="save-settings" class="primary">Save settings</button><button id="next-setup">Next</button></div>
         </section>

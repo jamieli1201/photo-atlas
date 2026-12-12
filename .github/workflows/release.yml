@@ -1,0 +1,185 @@
+name: Desktop release
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            package: mac
+          - os: windows-2025
+            package: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build the isolated app and run its self-test
+        run: |
+          python -m pip install uv==0.13.15 ziglang==0.14.1
+          python packaging/build.py
+      - name: Create DMG and optionally sign and notarize
+        id: mac
+        if: runner.os == 'macOS'
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_IDENTITY: ${{ secrets.MAC_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash packaging/mac.sh
+      - name: Create Windows setup and optionally sign with Authenticode
+        id: windows
+        if: runner.os == 'Windows'
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: ./packaging/windows.ps1
+      - shell: bash
+        env:
+          SIGNED: ${{ steps.mac.outputs.signed || steps.windows.outputs.signed }}
+        run: |
+          test "$SIGNED" = true || test "$SIGNED" = false
+          echo "$SIGNED" > "dist/${{ matrix.package }}.signed"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-${{ matrix.package }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+
+  # No checkout, setup-python, virtual environment, network install or build cache here.
+  verify-mac:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer-mac
+      - name: Mount, install, upgrade and open offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="Photo-Atlas-$GITHUB_REF_NAME-macOS-arm64.dmg"
+          mount="$RUNNER_TEMP/volume"
+          hdiutil verify "$image"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$RUNNER_TEMP/Photo Atlas.app"
+          bin="$app/Contents/MacOS/PhotoAtlas"
+          export HOME="$RUNNER_TEMP/traveler"
+          private="$HOME/Pictures/Private trip"
+          mkdir -p "$private" "$HOME/.photo-atlas"
+          echo original > "$private/atlas.sqlite3"
+          echo 'grid_km = 1' > "$private/publish.toml"
+          printf '{"root":"%s"}' "$private" > "$HOME/.photo-atlas/desktop.json"
+          snapshot() { find "$HOME/.photo-atlas" "$private" -type f -exec shasum -a 256 {} + | sort; }
+          snapshot > before
+          ditto "$mount/Photo Atlas.app" "$app"
+          codesign --verify --deep --strict "$app"
+          test "$(lipo -archs "$bin")" = arm64
+          PATH=/usr/bin:/bin "$bin" --self-test
+          mv "$app" "$RUNNER_TEMP/old.app"
+          ditto "$mount/Photo Atlas.app" "$app"
+          PATH=/usr/bin:/bin "$bin" --smoke-test
+          snapshot > after
+          diff -u before after
+
+  verify-windows:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer-windows
+      - name: Install and upgrade silently, test offline and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Invoke-AtlasProgram($exe, $options) {
+            $process = Start-Process -FilePath $exe -ArgumentList $options -PassThru -Wait
+            if ($process.ExitCode -ne 0) { throw "$exe failed with exit code $($process.ExitCode)" }
+          }
+          $setup = (Resolve-Path ".\Photo-Atlas-$env:GITHUB_REF_NAME-Windows-x64.exe").Path
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\Photo Atlas'
+          $exe = Join-Path $app "$env:GITHUB_REF_NAME\Photo Atlas.exe"
+          $prefs = Join-Path $env:USERPROFILE '.photo-atlas'
+          $photos = Join-Path $env:USERPROFILE 'Pictures\Private trip'
+          New-Item $prefs, $photos -ItemType Directory | Out-Null
+          @{root=$photos} | ConvertTo-Json | Set-Content "$prefs\desktop.json"
+          Set-Content "$photos\atlas.sqlite3" "original"
+          Set-Content "$photos\publish.toml" "grid_km = 1"
+          function Get-AtlasSnapshot {
+            Get-ChildItem $prefs, $photos -File -Recurse -Force | Get-FileHash |
+              Sort-Object Path | ConvertTo-Json -Compress
+          }
+          $before = Get-AtlasSnapshot
+          $options = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          Invoke-AtlasProgram $setup $options
+          Invoke-AtlasProgram $exe '--self-test'
+          Invoke-AtlasProgram $setup $options
+          Invoke-AtlasProgram $exe '--smoke-test'
+          if ($before -ne (Get-AtlasSnapshot)) { throw 'Upgrade changed the library.' }
+          Invoke-AtlasProgram "$app\unins000.exe" $options
+          if ($before -ne (Get-AtlasSnapshot)) { throw 'Uninstall changed the library.' }
+
+  publish:
+    needs: [verify-mac, verify-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: installer-*
+          merge-multiple: true
+      - name: Require successful tests for the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..60}; do
+            state=$(gh run list --workflow test.yml --event push --commit "$GITHUB_SHA" --json status,conclusion --jq '.[0] | if .status == "completed" then .conclusion else .status end')
+            case "$state" in
+              success) exit 0 ;;
+              failure|cancelled|timed_out|action_required) echo "Tests: $state"; exit 1 ;;
+            esac
+            sleep 15
+          done
+          echo "No successful test run for the tagged commit."
+          exit 1
+      - name: Publish exactly the verified installers and SHA-256 list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mac="Photo-Atlas-$GITHUB_REF_NAME-macOS-arm64.dmg"
+          win="Photo-Atlas-$GITHUB_REF_NAME-Windows-x64.exe"
+          sha256sum "$mac" "$win" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          status() { if grep -qx true "$1.signed"; then echo signed; else echo unsigned; fi; }
+          notes="Apple Silicon ($(status mac)) and Windows x64 ($(status windows)). Both include Python. AI is a separate download. See Install in the README for first launch."
+          gh release create "$GITHUB_REF_NAME" "$mac" "$win" SHA256SUMS --verify-tag \
+            --title "Photo Atlas $GITHUB_REF_NAME" --generate-notes --notes "$notes"

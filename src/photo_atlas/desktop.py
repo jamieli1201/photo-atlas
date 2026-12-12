@@ -73,7 +73,7 @@ class Native:
         ]
 
 
-def launch(root=None, *, offline=False, explicit=False):
+def launch(root=None, *, offline=False, explicit=False, smoke=False):
     for stream in ("stdout", "stderr"):
         if getattr(sys, stream) is None:
             setattr(sys, stream, open(os.devnull, "w", encoding="utf8"))
@@ -84,14 +84,14 @@ def launch(root=None, *, offline=False, explicit=False):
     if sys.platform == "win32":
         import ctypes
 
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JamieLi.PhotoAtlas.7")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JamieLi.PhotoAtlas")
     if sys.platform == "darwin":
         os.environ["PATH"] = os.environ.get("PATH", "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin"
         # The interpreter is the main bundle for a source install.
         from Foundation import NSBundle
 
         info = NSBundle.mainBundle().infoDictionary()
-        if info is not None:
+        if info is not None and not info.get("NSPhotosLibraryUsageDescription"):
             info["NSPhotosLibraryUsageDescription"] = (
                 "Copy selected originals into your private Photo Atlas library."
             )
@@ -106,7 +106,33 @@ def launch(root=None, *, offline=False, explicit=False):
             "Photo Atlas", url, width=1420, height=910, min_size=(800, 600), text_select=True
         )
         icon = "atlas.ico" if sys.platform == "win32" else "atlas.png"
-        webview.start(menu=native.menu(), icon=str(server.ASSETS / icon), private_mode=True)
+        ready = []
+
+        def check_window():
+            import time
+
+            try:
+                for _ in range(100):
+                    # run_js avoids eval, which the local content policy disallows.
+                    state = native.window.run_js(
+                        "document.body?.classList.contains('studio') && "
+                        "!document.getElementById('empty').hidden ? 'atlas-ready' : 'waiting'"
+                    )
+                    if state == "atlas-ready":
+                        ready.append(True)
+                        return
+                    time.sleep(0.2)
+            finally:
+                native.window.destroy()
+
+        webview.start(
+            func=check_window if smoke else None,
+            menu=native.menu(),
+            icon=str(server.ASSETS / icon),
+            private_mode=True,
+        )
+        if smoke and not ready:
+            raise RuntimeError("The offline desktop did not open.")
     finally:
         httpd.shutdown()
         worker.join()
@@ -178,11 +204,7 @@ def self_test():
             run("export", token=preview["token"], key=dest["key"])
             site = base / "photo-atlas"
             with Image.open(next((site / "photos").glob("*.jpg"))) as image:
-                if (
-                    34853 in image.getexif()
-                    or len(preview["photos"]) != 1
-                    or list(site.rglob("*.pmtiles"))
-                ):
+                if 34853 in image.getexif() or len(preview["photos"]) != 1 or list(site.rglob("*.pmtiles")):
                     raise RuntimeError("Unexpected public output.")
             print("PASS · 34 demo items · +03:00:06 detected · 1 public JPEG · no GPS or map packs")
         finally:

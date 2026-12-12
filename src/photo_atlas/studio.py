@@ -6,7 +6,6 @@ import os
 import platform
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from contextlib import closing
@@ -15,7 +14,7 @@ from pathlib import Path
 from threading import RLock
 from uuid import uuid4
 
-from . import demo, gpx, library, model, packs, publisher, recovery, trips
+from . import __version__, demo, gpx, library, model, packs, publisher, recovery, trips, runtime, updates
 from .jobs import Job, progress
 
 TERMINAL = {"finished", "cancelled", "failed"}
@@ -59,7 +58,7 @@ def save_privacy(root, grid, zones):
 
 
 def install_ai(cuda):
-    if sys.prefix == sys.base_prefix or getattr(sys, "frozen", False):
+    if not runtime.app_dir and (sys.prefix == sys.base_prefix or getattr(sys, "frozen", False)):
         raise ValueError("Use the included launcher to install AI in a private environment.")
     # Install only the declared optional extra into this isolated environment.
     options = (
@@ -75,31 +74,15 @@ def install_ai(cuda):
     if not extra:
         raise ValueError("Relaunch from the extracted Photo Atlas folder to install AI.")
     commands = [["torch==2.10.0", "torchvision==0.25.0", *options], extra]
-    for i, args in enumerate(commands):
-        progress(["Installing the local AI runtime", "Installing photo search"][i], i, 2)
-        with tempfile.TemporaryFile() as log:
-            process = subprocess.Popen(
-                [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", *args],
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    if runtime.app_dir:
+        runtime.install(commands)
+    else:
+        for i, args in enumerate(commands):
+            progress(["Installing the local AI runtime", "Installing photo search"][i], i, 2)
+            runtime.execute(
+                ["-m", "pip", "install", "--disable-pip-version-check", *args],
+                "AI installation failed. Check disk space and internet, then retry with Python 3.12.",
             )
-            try:
-                while process.poll() is None:
-                    progress()
-                    try:
-                        process.wait(0.3)
-                    except subprocess.TimeoutExpired:
-                        pass
-            finally:
-                if process.poll() is None:
-                    process.terminate()
-                    process.wait()
-            if process.returncode:
-                raise ValueError(
-                    "AI installation failed. Check disk space and internet, then retry with Python 3.12."
-                )
     importlib.invalidate_caches()
     if not model.available():
         raise ValueError("Restart once to finish installing AI.")
@@ -158,6 +141,8 @@ class Studio:
             except (ValueError, TypeError, OSError, KeyError):
                 config = {}
         self.welcome = not config and not explicit
+        self.allow_updates = config.get("updates") is True
+        self.release = None
         self.saved_offline = config.get("offline", False)
         self.offline = offline or self.saved_offline
         self.enabled = config.get("enabled", model.available())
@@ -165,6 +150,7 @@ class Studio:
         self.activate(self.home)
 
     def activate(self, root):
+        root = runtime.check_library(root)
         with closing(library.connect(root)):
             pass
         self.invalidate()
@@ -189,6 +175,7 @@ class Studio:
                 json.dumps(
                     dict(
                         root=str(self.home),
+                        updates=self.allow_updates,
                         enabled=self.enabled,
                         offline=self.saved_offline if self.pinned else self.offline,
                     )
@@ -218,6 +205,8 @@ class Studio:
             grid, zones, error = 1, [], "Cannot read privacy settings. " + str(exc)
         return dict(
             welcome=self.welcome,
+            version=__version__,
+            updates=self.allow_updates,
             root=str(self.root),
             offline=self.offline,
             locked=self.pinned,
@@ -274,6 +263,7 @@ class Studio:
                 raise ValueError("Finish or cancel the current task first.")
             if action == "library":
                 (path,) = self.paths("library", [request["key"]])
+                runtime.check_library(path)
                 if any(p.suffix.lower() == ".photoslibrary" for p in [path, *path.parents]):
                     raise ValueError("Choose a location outside Apple Photos.")
                 if not (path / "atlas.sqlite3").is_file() and any(path.iterdir()):
@@ -293,10 +283,21 @@ class Studio:
                 self.welcome = False
                 self.offline = self.pinned or bool(request["offline"])
                 self.enabled = bool(request["enabled"])
+                if self.offline:
+                    self.release = None
                 self.invalidate()
                 self.refresh()
                 self.remember()
                 return self.info()
+            if action == "update-consent":
+                if type(request.get("allow")) is not bool:
+                    raise ValueError("Choose whether to allow update checks.")
+                if self.offline and request["allow"]:
+                    raise ValueError("Offline only is on.")
+                self.allow_updates = request["allow"]
+                self.release = None
+                self.remember()
+                return {"updates": self.allow_updates}
             if action == "home":
                 self.sample = False
                 self.activate(self.home)
@@ -320,11 +321,22 @@ class Studio:
                 "download": "Offline map",
                 "pack": "Offline map",
                 "xmp": "Sidecars",
+                "check-update": "Updates",
+                "download-update": "Update download",
                 "preview": "Public preview",
                 "export": "Export",
             }
             if action not in names:
                 raise ValueError("Unknown desktop action.")
+            if action in ("check-update", "download-update"):
+                if self.offline:
+                    raise ValueError("Offline only is on.")
+                if not self.allow_updates:
+                    raise ValueError("Allow update checks first.")
+                if action == "check-update":
+                    self.release = None
+                elif self.release is None or self.release.tag != request.get("tag"):
+                    raise ValueError("Check for updates again.")
             if self.offline and action in ("download", "regions", "ai"):
                 raise ValueError("Turn off Offline only in Settings to download files.")
             if action in ("import", "edit", "tracks", "index", "demo", "preview"):
@@ -334,6 +346,19 @@ class Studio:
 
     def work(self, action, req):
         root = self.root
+        if action == "check-update":
+            self.release = updates.check()
+            return self.release.summary() if self.release else {}
+        if action == "download-update":
+            folder = runtime.support() / "Updates"
+            if folder.resolve().is_relative_to(self.home) or self.home.is_relative_to(folder.resolve()):
+                raise ValueError("Keep your photo library separate from application downloads.")
+            path = updates.download(self.release, folder)
+            try:
+                self.native.reveal(path.parent)
+            except OSError:
+                return f"SHA-256 verified. Find the installer in {path.parent}."
+            return "SHA-256 verified. Quit Photo Atlas and open the installer when you’re ready."
         if action == "discover":
             self.rows = []
             self.scan_id = None

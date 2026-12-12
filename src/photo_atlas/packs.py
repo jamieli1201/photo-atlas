@@ -179,7 +179,7 @@ def import_pack(root, path):
 
 
 def fetch(url):
-    return urlopen(Request(url, headers={"User-Agent": "Photo-Atlas/7.0 (offline map downloader)",
+    return urlopen(Request(url, headers={"User-Agent": "Photo-Atlas/8.0 (offline map downloader)",
                                         "Accept-Encoding": "identity"}), timeout=60)
 
 

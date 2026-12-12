@@ -65,7 +65,12 @@ async function job(name, args = {}, background = false, existing = null) {
     const {id, title} = existing || await command(name, args);
     if (background) panel.close();
     const value = await follow(id, title);
-    if (typeof value === "string") notify(value);
+    if (typeof value === "string") {
+      if (name === "download-update" && panel.open && currentTab === "health") {
+        el("update-result").textContent = value;
+        el("update-result").scrollIntoView({block:"center"});
+      } else notify(value);
+    }
     return value;
   } catch (error) {
     if (["import","tracks","index"].includes(name) && task?.id) reopen(error.message);
@@ -324,6 +329,9 @@ function preferences(tab = "storage") {
   el("current-path").textContent = desktop.root;
   el("local-only").checked = desktop.offline;
   el("local-only").disabled = desktop.locked;
+  el("app-version").textContent = desktop.version;
+  el("allow-updates").checked = desktop.updates;
+  resetUpdates();
   el("use-ai").checked = desktop.enabled;
   el("gpu-option").hidden = !desktop.windows;
   el("ai-summary").textContent = desktop.weights ? "Search model saved locally." : "Search model not downloaded.";
@@ -350,7 +358,62 @@ function tabTo(tab) {
     inset("zone-map");
   } else releaseMap();
 }
+function resetUpdates() {
+  const offline = desktop.offline || el("local-only").checked;
+  el("allow-updates").disabled = offline;
+  el("check-update").disabled = offline || !desktop.updates;
+  el("update-hint").textContent = offline ? "Update checks are off in Offline only mode." :
+    "Check GitHub for stable releases on request. Your photos stay private. You install updates yourself.";
+  el("release").hidden = el("download-update").disabled = true;
+  el("release-notes").textContent = el("update-result").textContent = el("expected-sum").textContent = "";
+}
+function bindUpdates() {
+  el("local-only").onchange = resetUpdates;
+  const consent = el("allow-updates");
+  consent.onchange = guard(async () => {
+    consent.disabled = true;
+    try {
+      const result = await command("update-consent",{allow:consent.checked});
+      desktop.updates = result.updates;
+    } finally {
+      consent.checked = desktop.updates;
+      resetUpdates();
+    }
+  });
+  handle("check-update", async () => {
+    resetUpdates();
+    el("check-update").disabled = consent.disabled = true;
+    try {
+      const result = await job("check-update");
+      if (!result.tag) {
+        el("update-result").textContent = "You’re up to date.";
+        return;
+      }
+      const size = result.size < 100000 ? "under 0.1 MB" : (result.size/1e6).toFixed(1) + " MB";
+      el("update-result").textContent = result.tag + " available · " + size;
+      el("release-notes").textContent = result.notes;
+      el("expected-sum").textContent = result.sha256;
+      el("download-update").dataset.tag = result.tag;
+      el("release").hidden = el("download-update").disabled = false;
+      el("release").scrollIntoView({block:"nearest"});
+    } finally {
+      if (el("local-only").checked) resetUpdates();
+      else el("check-update").disabled = consent.disabled = false;
+    }
+  });
+  handle("download-update",async () => {
+    const button = el("download-update");
+    button.disabled = consent.disabled = el("check-update").disabled = true;
+    try {
+      await job("download-update",{tag:button.dataset.tag});
+    } finally {
+      if (el("local-only").checked) resetUpdates();
+      else button.disabled = consent.disabled = el("check-update").disabled = false;
+    }
+  });
+}
 function bindSettings() {
+  bindUpdates();
   handle("settings-open", () => preferences());
   document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => tabTo(b.dataset.tab));
   handle("next-setup", () => tabTo({storage:"privacy",privacy:"extras",extras:"health"}[currentTab]));

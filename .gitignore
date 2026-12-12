@@ -39,3 +39,4 @@ public-atlas/
 !src/photo_atlas/static/atlas.png
 **/apple-originals/
 **/card-originals/
+.ruff_cache/
