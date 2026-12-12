@@ -10,6 +10,8 @@ from photo_atlas import demo, library, publisher, server
 
 try:
     from playwright.sync_api import expect, sync_playwright
+    # CI runners without a GPU (notably Windows) render WebGL in software and need longer.
+    expect.set_options(timeout=20_000)
 except ImportError:
     sync_playwright = None
 
