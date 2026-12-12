@@ -31,3 +31,4 @@ models/
 publish.toml
 public-atlas/
 .atlas-stage-*/
+*.[gG][pP][xX]

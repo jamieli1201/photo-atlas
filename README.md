@@ -1,6 +1,6 @@
-# Photo Atlas · V4 Intelligence
+# Photo Atlas · V5 Explorer
 
-I map photos from a trip, correct camera clocks against my phone and choose what goes public. Optional local AI lets me search by subject, find similar photos across trips and compare possible locations.
+I map my photos, recover missing locations and compare what I shot on different visits. A local viewer keeps my full trips separate from the gallery I publish.
 
 ## SETUP
 
@@ -12,7 +12,7 @@ I start in the unzipped folder. The base app needs Python 3.11+. I use Python 3.
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e .
-photo-atlas demo
+photo-atlas demo --explorer
 ```
 
 Optional ExifTool
@@ -36,7 +36,7 @@ photo-atlas demo --ai
 py -3.12 -m venv .venv
 $env:Path = "$PWD\.venv\Scripts;" + $env:Path
 python -m pip install -e .
-photo-atlas demo
+photo-atlas demo --explorer
 ```
 
 Optional ExifTool
@@ -54,25 +54,27 @@ photo-atlas doctor
 photo-atlas demo --ai
 ```
 
-I stop each demo with Ctrl+C. In a new terminal I repeat the activation or Path line. The first AI run downloads a 1.71 GB OpenCLIP model. Doctor reports it missing until then. CPU works when GPU acceleration is unavailable.
+I stop the demo with Ctrl+C. In another terminal I repeat the activation or Path line. The first AI run downloads OpenCLIP (1.71 GB). CPU works without GPU acceleration.
 
 ## My four commands
 
-```text
-photo-atlas import "path/to/photos" --trip "Yosemite"
-photo-atlas index
+```sh
+photo-atlas import "path/to/photos" --trip Yosemite
+photo-atlas gpx "path/to/hike.gpx" --trip Yosemite --offset=-07:00
 photo-atlas serve
 photo-atlas export exports/photo-atlas
 ```
 
-I give both devices the same trip name. I skip index without AI. I can also index, pause and resume inside the viewer. I update the index after imports or fixes. Search ranks my filtered photos. Similar photos excludes the starting shot.
+I use the same trip name for both devices. GPX is optional. I enter the local UTC offset on the trip date. Atlas can infer one consistent offset from geotagged photos. For separate time zones or daylight-saving changes I split my trips. I can attach several files together or use `photo-atlas gpx --trip Yosemite --clear` to forget them.
 
-I use `photo-atlas analyze` for a summary. I check the matching details and clock evidence before approving an offset. A shared view can span minutes or kilometers. I confirm or fix uncertain pins. Videos have metadata only. Sony ARW uses embedded previews. JPEG and HEIC work directly.
+In Camera clocks I check the evidence and approve the correction, including zero for an accurate clock. A timed track beats an estimate from photos. Verified pins stay fixed. I check uncertain pins before publishing. I can search or index with optional AI. I use `photo-atlas analyze` for a summary.
+
+In Places & settings I select 70 mm, pick a place and check Latest. Repeat visits lets me compare frames. Time spent and travel modes are estimates. I rate shots privately. JPEG and HEIC work directly, ARW uses embedded previews and videos have metadata only.
 
 ## Privacy and limits
 
-I keep my database, previews and model in `~/.photo-atlas`. Originals stay untouched. Only `photo-atlas xmp` writes sidecars inside the library.
+My database, tracks, previews and model stay in `~/.photo-atlas`. Originals stay untouched. Only `photo-atlas xmp` writes sidecars there.
 
-I copy `publish.example.toml` to `~/.photo-atlas/publish.toml` and set exclusion circles. With zones, unlocated photos stay out. I confirm visual-only pins before publishing. I review **Public photos** and replace the whole published folder. JPEGs omit GPS. The map uses a 1 km grid by default. Images and older commits can still reveal places.
+I copy `publish.example.toml` to `~/.photo-atlas/publish.toml`, set exclusion circles and review Public photos. With zones, unmapped shots stay out. I confirm visual-only pins before export. JPEGs omit GPS. Public routes are off unless I add `--routes`. Even rounded paths can reveal where I went. I check the 1 km grid and replace the entire published folder. Images and older commits can reveal locations.
 
 MapLibre GL JS 6.17.0 (BSD-3-Clause) ships locally. OpenFreeMap receives map-area requests. The public gallery uses Google Fonts.

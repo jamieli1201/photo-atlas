@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="./style.css">
   <script src="./map.js" defer></script>
   <script src="./ai.js" defer></script>
+  <script src="./explorer.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -23,6 +24,10 @@
       <p>Approval corrects the timeline for that trip’s untagged camera photos. Atlas interpolates between nearby anchors, rejecting gaps over 20 minutes or speeds over 180 km/h. The radius is a rough allowance for time and motion. A detour can exceed it.</p>
       <p>Verified means recorded GPS or a location you confirmed. Needs review includes every estimate and Unknown item. Edit coordinates to fix a position. Undo restores the current estimate or original GPS. All decisions stay in your library.</p>
       <p>Photos start private. Mark a photo public to include it in the next export. Choose Public photos to review your picks. Run photo-atlas export with a destination folder to make a static copy. Replace the published folder after each change. Nothing uploads automatically.</p>
+      <p>Attach timed tracks with photo-atlas gpx. Use the local UTC offset for the date of the trip. Check the camera clock first. Approve zero if the clock was right. A matching EXIF zone also works when there’s no proposed correction. GPS and confirmed locations always win.</p>
+      <p>Solid lines follow GPX. Dashes connect observations up to two hours apart. Shading indicates approximate uncertainty, scaled for visibility. Speed suggests walking or driving. A five-minute stay within 75 m counts as a stop. A break overnight may indicate a stay. Missing hours don’t count toward time spent.</p>
+      <p>Play follows the selected trip or all visible trips, skipping recording gaps. Choose a segment to jump to it. Filters limit photos. The route gives context for each remaining trip.</p>
+      <p>Places group photos within 100 m of a reference shot. An excursion, another trip or a two-hour gap starts a new visit. Profiles rank places by matching photos. Time covers observed visits. Pick a visit for its settings. I use the most common focal length, aperture and shutter speed. Ratings start from embedded metadata when available and stay private. Compare uses the original framing of each preview.</p>
       <div id="ai-guide" hidden>
         <p>Index photos downloads OpenCLIP once (1.71 GB). It reads local previews. Pause and resume at any time. Reindex after imports or location changes to find new pairs. Your photos and searches stay on this computer.</p>
         <p>Search and Similar photos rank the current filters by visual similarity. The score is a comparison, not a probability. Clear search to return to the timeline.</p>
@@ -73,6 +78,7 @@
           <select id="scope" autocomplete="off">
             <option value="all">All media</option>
             <option value="public">Public photos</option>
+            <option value="gpx">GPX estimates</option>
             <option value="gps">With GPS</option>
             <option value="missing">Without GPS</option>
             <option value="review">Needs review</option>
@@ -89,10 +95,49 @@
         <button id="clear" hidden>Clear location</button>
         <button id="reset">Reset view</button>
       </div>
+      <details id="profiles">
+        <summary>Places &amp; settings <span id="profile-count"></span></summary>
+        <div class="settings-row">
+          <label>Focal length<select id="focal"></select></label>
+          <label>Aperture<select id="aperture"></select></label>
+          <label>Lens<select id="lens"></select></label>
+          <label>Minimum rating<select id="minimum"><option value="">Any rating</option>
+            <option value="1">1+</option><option value="2">2+</option><option value="3">3+</option>
+            <option value="4">4+</option><option value="5">5</option></select></label>
+          <label><input id="returns" type="checkbox">Repeat visits</label>
+        </div>
+        <div id="profile-content">
+          <div class="settings-row">
+            <label>Most photographed<select id="place"></select></label>
+            <label>Visit<select id="visit"></select></label>
+            <button id="isolate">Show on map</button>
+            <button id="seasons">Compare visits</button>
+          </div>
+          <div id="stats"></div>
+          <div id="best"></div>
+        </div>
+      </details>
+      <div class="journey">
+        <button id="play" class="primary">Play</button>
+        <input type="range" id="seek" min="0" max="10000" value="0" aria-label="Journey timeline">
+        <output id="moment" for="seek"></output>
+        <label>Speed<select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option>
+          <option value="2">2×</option><option value="5">5×</option></select></label>
+      </div>
+      <div class="route-controls">
+        <label><input type="checkbox" id="recorded" checked><span class="solid"></span>GPX</label>
+        <label><input type="checkbox" id="estimated" checked><span class="dashed"></span>Estimated</label>
+        <label><input type="checkbox" id="uncertainty" checked>Uncertainty</label>
+        <label><input type="checkbox" id="stops" checked>Stops</label>
+        <label>Journey<select id="segment"></select></label>
+      </div>
+      <p id="track-info"></p>
       <div class="stage">
         <section id="map-shell" aria-label="Photo locations">
           <div id="map"></div>
+          <canvas id="paths" aria-hidden="true"></canvas>
           <div id="pins"></div>
+          <div id="traveler" hidden></div>
           <button id="fit">Fit map</button>
           <p id="map-note" role="status" hidden></p>
         </section>
@@ -107,6 +152,10 @@
             <dl id="facts"></dl>
             <div id="review" hidden>
               <p id="reason"></p>
+              <label id="rating-box">Rating<select id="rating">
+                <option value="0">Unrated</option><option>1</option><option>2</option>
+                <option>3</option><option>4</option><option>5</option>
+              </select></label>
               <div class="actions">
                 <button id="similar" hidden>Similar photos</button>
                 <button id="public" aria-pressed="false">Mark public</button>
@@ -150,6 +199,19 @@
         <div id="strip"></div>
       </section>
     </div>
+    <dialog id="revisit" aria-labelledby="revisit-title">
+      <h2 id="revisit-title">Same place, different time</h2>
+      <div class="settings-row">
+        <label>First photo<select id="before"></select></label>
+        <label>Other visit<select id="after"></select></label>
+        <label>View<select id="layout"><option value="pair">Side by side</option>
+          <option value="slider">Before / after</option></select></label>
+      </div>
+      <div id="frames"><img id="left-photo" alt=""><img id="right-photo" alt=""></div>
+      <input type="range" id="wipe" aria-label="Before and after split" min="0" max="100" value="50" hidden>
+      <p id="exposures"></p>
+      <form method="dialog"><button>Close</button></form>
+    </dialog>
     <dialog id="comparison" aria-labelledby="compare-title">
       <h2 id="compare-title">Matching details</h2>
       <div id="pair"></div>

@@ -4,7 +4,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import demo, library, metadata, publisher, server, model
+from . import demo, library, metadata, publisher, server, model, gpx
 
 
 def run_index(root, cache):
@@ -47,11 +47,19 @@ def main(argv=None):
     ingest = commands.add_parser("import", help="scan a folder recursively")
     ingest.add_argument("folder", type=Path)
     ingest.add_argument("--trip", help="group phone and camera folders under one trip name")
+    ingest.add_argument("--gpx", nargs="+", type=Path, help="attach timed tracks after importing")
+    ingest.add_argument("--offset", help="local UTC offset for GPX, e.g. --offset=-07:00")
     ingest.add_argument("--refresh", action="store_true", help="also re-read unchanged files")
+    tracks = commands.add_parser("gpx", help="attach timed GPX tracks to an imported trip")
+    tracks.add_argument("files", nargs="*", type=Path)
+    tracks.add_argument("--trip", help="trip label (optional for a single trip)")
+    tracks.add_argument("--offset", help="local UTC offset, e.g. --offset=-07:00")
+    tracks.add_argument("--clear", action="store_true", help="forget all GPX data for this trip")
     commands.add_parser("doctor", help="check local readers, acceleration and model cache")
     commands.add_parser("index", help="download OpenCLIP once and build or resume the local index")
     commands.add_parser("analyze", help="summarize recorded location and time coverage")
     export = commands.add_parser("export", help="build a static gallery of marked photos")
+    export.add_argument("--routes", action="store_true", help="include approximate paths between public photos")
     export.add_argument("out_folder", type=Path)
     export.add_argument("--config", type=Path, help="privacy TOML (default: library/publish.toml)")
     commands.add_parser("xmp", help="write confirmed photo locations to sidecars inside the library")
@@ -60,6 +68,7 @@ def main(argv=None):
         viewer.add_argument("--no-browser", action="store_true")
         viewer.add_argument("--port", type=int, default=0, help="default: choose an available port")
         if command == "demo":
+            viewer.add_argument("--explorer", action="store_true", help="two seasons, tracks and photo ratings")
             viewer.add_argument("--ai", action="store_true", help="index an additional demo with matching signs")
             viewer.add_argument("--no-serve", action="store_true", help="generate and analyze only")
 
@@ -75,15 +84,19 @@ def main(argv=None):
             return
         if sample:
             cache = root
-            root = root / ("demo-ai" if args.ai else "demo")
+            root = root / ("demo" + ("-explorer" if args.explorer else "") + ("-ai" if args.ai else ""))
             source = root / "sources"
             demo.generate(source, ai=args.ai)
             library.import_files(root / "library", library.scan(source, root / "library"),
                                  trip="Demo trip")
+            if args.explorer:
+                demo.explorer(root)
             root = root / "library"
             if args.ai:
                 run_index(root, cache)
         elif args.command == "import":
+            if args.offset and not args.gpx:
+                parser.error("--offset requires --gpx.")
             folder = args.folder.expanduser().resolve()
             if not folder.is_dir() or folder.is_relative_to(root):
                 parser.error("Choose an existing media folder outside the library.")
@@ -94,8 +107,12 @@ def main(argv=None):
             counts = library.import_files(root, library.scan(folder, root), args.refresh,
                                           folder=folder, trip=trip)
             print(", ".join(f"{count} {label}" for label, count in counts.items()) or "No supported media.")
+            if args.gpx:
+                print(gpx.ingest(root, args.gpx, trip or folder.name, args.offset))
+        elif args.command == "gpx":
+            print(gpx.ingest(root, args.files, args.trip, args.offset, clear=args.clear))
         elif args.command == "export":
-            print(publisher.export(root, args.out_folder, args.config))
+            print(publisher.export(root, args.out_folder, args.config, routes=args.routes))
             return
         elif args.command == "xmp":
             print(library.write_sidecars(root))

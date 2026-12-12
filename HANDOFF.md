@@ -1,17 +1,17 @@
 ## 1. Release
 
-V4 Intelligence adds optional OpenCLIP search, similar photos, SIFT and RANSAC verification, visual clock evidence, resumable indexing and doctor. Reviewed V3 and its vendored MapLibre files are the base.
+V5 Explorer extends reviewed V4 with GPX recovery, stop and activity detection, playback, location profiles, ratings, visit comparisons and optional public routes. The V4 vendor files are unchanged.
 
 ## 2. File tree
 
-- Root contains `pyproject.toml`, `setup.py`, `publish.example.toml`, README, HANDOFF, LICENSE, .gitignore and `.github/workflows/test.yml`.
-- `src/photo_atlas/` retains the V3 modules and adds `model.py`, `intelligence.py`, `geometry.py` and `visual.py`.
-- `static/` contains the local viewer, new `ai.js`, shared `map.js` and `vendor/`. The public gallery stays in `public/`.
-- `tests/` covers atlas, recovery, publisher, viewer and intelligence.
+- Root includes `pyproject.toml`, `setup.py`, `publish.example.toml`, README, HANDOFF, LICENSE, .gitignore and `.github/workflows/test.yml`.
+- `src/photo_atlas/` keeps the V4 modules and adds `gpx.py` and `explorer.py`.
+- `static/` adds `explorer.js`. Both viewers use `map.js` and `vendor/`. Public templates live in `public/`.
+- `tests/` adds `test_explorer.py` and expands `test_viewer.py`.
 
 ## 3. Install, test and demo
 
-In a fresh, activated Python 3.12 environment at repo root
+From the repo in an activated Python 3.12 environment
 
 ```sh
 python -m pip install -e ".[test]"
@@ -19,12 +19,10 @@ python -m pip install "numpy>=1.26,<3" "opencv-python-headless>=4.10,<5"
 python -m playwright install chromium
 python -m pytest -q
 photo-atlas doctor
-photo-atlas demo
+photo-atlas demo --explorer
 ```
 
-Expect 44 passes with ExifTool, otherwise 43 and one skip. Tests use synthetic images, a stub encoder and real SIFT. No model download. Base demo starts with 10 of 23 mapped, AI controls hidden. Approve +03:00:06 for 20 mapped and three Unknown. Stop with Ctrl+C.
-
-Follow README’s optional AI block for the correct Torch wheels, then run `photo-atlas demo --ai`. In the separate sign demo, try “trail sign”, Similar photos and Show → Visual matches. Compare points, ignore and restore a pair. Check Camera clocks before approving. Four supporting pairs on my CPU run. Repeating the demo should reuse 23 embeddings.
+Expect 60 passes with ExifTool or 59 and one skip without. Tests need no model. A fresh demo starts with 21 of 34 mapped and two tracks. Approve +03:00:06 for 31 mapped, ten GPX estimates and three Unknown. Try 70 mm and Repeat visits for eight shots. Scrub to Return-11, compare visits and check the overnight gap. Ctrl+C stops the viewer. Standard demo retains 23 items. For AI follow README and run `photo-atlas demo --explorer --ai` separately.
 
 ## 4. Dependencies
 
@@ -32,30 +30,37 @@ Python 3.11+, setuptools 77+, Pillow 12.2–13.x, pillow-heif 1.3–1.x, ExifRea
 
 ## 5. Decisions
 
-- One SHA-256-checked LAION ViT-L/14 checkpoint handles image and text retrieval locally.
-- Cache normalized vectors, compressed descriptors and pair outcomes in SQLite. Reimports invalidate changed previews and dependent pairs.
-- Score in blocks of 64 against verified anchors. Check eight global and five same-trip candidates, deduplicated.
-- Require mutual RootSIFT matches, RANSAC, broad coverage and a landmark margin. Ignore generic evidence for location and clock decisions.
-- Three independent visual pairs spanning ten minutes can suggest a quarter-hour offset. Only burst timing refines seconds and drift.
-- Keep AI-only pins private until confirmed. Strong matches can withhold additional photos near exclusion zones.
+- New SQLite tables preserve old catalogs and keep ratings and tracks private.
+- GPX uses explicit local offsets or one consistent GPS-photo offset to avoid host-zone errors.
+- Timed GPX outranks visual and time estimates. Verified pins win. Conflicting tracks abstain.
+- Five-minute sampling gaps, segment boundaries and speeds above 50 m/s break track continuity.
+- A five-minute stay within 75 m counts as a stop. Overnight gaps suggest stays without adding missing hours.
+- Places use a 100 m reference radius to avoid merging trails. Filters rank matching shots.
+- Public routes require two exported locations in one trip. Keep only matching GPX runs in that time window, or estimate between public shots for trips without tracks.
+- Reject unsafe edges before and after snapping. Check simplification shortcuts too. No raw times, names, ratings or tracks ship.
 
 ## 6. Limits and checks
 
-42 pytest cases passed locally. macOS denied both standalone Chromium launches. I exercised the local and public UIs in the in-app browser, including mobile, filters, reload, comparison, pause and resume. Real CPU inference and retrieval across 10,001 synthetic 768-dimensional vectors passed separately. CUDA, MPS, Windows and CI remain unverified. Scores are heuristic. Similar landmarks and distant viewpoints can fool matching. Review pins and photos. Search ranks all indexed photos within filters, 100 at a time.
+57 non-browser tests passed. macOS blocked three standalone Chromium launches. Tested desktop and phone layouts, filters, playback, both comparisons, reload, public routes and real CPU search in the in-app browser. Windows, GPU and CI remain unverified. Speed cannot distinguish every activity. Clusters and dwell times are estimates. GPX needs timed UTF-8 tracks under 64 MB per file. Split recordings at offset changes. Conservative clipping may leave breaks.
 
 ## 7. Regenerate the public site
 
-Mark photos public and configure `~/.photo-atlas/publish.toml`. From the repo run
+Set zones in `~/.photo-atlas/publish.toml` and mark photos public. Add `--routes` only after reviewing the trip.
 
 ```sh
 photo-atlas export exports/photo-atlas
 python -m http.server 8000 --directory exports --bind 127.0.0.1
 ```
 
-Check http://127.0.0.1:8000/photo-atlas/ and replace the site’s entire `photo-atlas/` folder. For the AI demo use `photo-atlas --library ~/.photo-atlas/demo-ai/library export exports/demo-atlas`. Never publish the library or private config.
+Check http://127.0.0.1:8000/photo-atlas/ and replace the entire published folder. Keep the library private.
 
-Also: I put some of my travel photos on a map so I can look back through a trip by place.
+Also: I built Photo Atlas to see where I took my photos and how I shot the same place on different trips.
 
 ## 8. Suggested commit
 
-`Add optional local photo search, verified visual matches and clock evidence`
+`Add GPX recovery, journey playback, place profiles and opt-in rounded routes`
+
+## V6 plan
+
+1. Serve user-selected PMTiles through local byte-range requests with bundled styles, fonts and sprites. Test disconnected startup and assert exports never contain map packs or local URLs.
+2. Reuse optional SIFT and RANSAC to align preview copies. Reject low coverage or large distortion, show overlap and offer the original slider. Test known transforms, parallax and unrelated frames.

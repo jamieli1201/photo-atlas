@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from . import library, metadata, recovery, model
 
 ASSETS = Path(__file__).parent / "static"
-LOCAL = {"ai.js": "text/javascript", "map.js": "text/javascript", "index.html": "text/html", "app.js": "text/javascript", "style.css": "text/css"}
+LOCAL = {"explorer.js": "text/javascript", "ai.js": "text/javascript", "map.js": "text/javascript", "index.html": "text/html", "app.js": "text/javascript", "style.css": "text/css"}
 MAP_FILES = {"maplibre-gl.mjs": "text/javascript", "maplibre-gl-worker.mjs": "text/javascript",
              "maplibre-gl.css": "text/css"}
 
@@ -46,7 +46,7 @@ def make_server(root: Path, demo=False, port=0):
     ai = None
     if model.available():
         from .intelligence import Service
-        cache = root.parent.parent if demo and root.parent.name in ("demo", "demo-ai") else root
+        cache = root.parent.parent if demo and root.parent.name in ("demo", "demo-ai", "demo-explorer", "demo-explorer-ai") else root
         ai = Service(root, cache)
 
     class Handler(BaseHTTPRequestHandler):

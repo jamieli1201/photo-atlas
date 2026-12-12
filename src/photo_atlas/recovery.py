@@ -245,10 +245,15 @@ def snapshot(db, columns, *, use_visual=True):
     fixes = {key: (lat, lon) for key, lat, lon in db.execute("SELECT * FROM fixes ORDER BY media_id")}
     marked = dict(db.execute("SELECT media_id,digest FROM public_photos ORDER BY media_id"))
     revision = sha256(repr((approvals, sorted(approximate), fixes, marked)).encode())
+    from . import gpx, explorer
+    tracks = gpx.load(db, revision)
+    ratings = dict(db.execute("SELECT * FROM ratings ORDER BY media_id"))
+    revision.update(repr(ratings).encode())
     by_trip = defaultdict(list)
     for row in rows:
         revision.update(repr(tuple(row)).encode())
         item = dict(row)
+        item["rating"] = ratings.get(item["id"], 0)
         item["public"] = item["id"] in marked
         del item["size"], item["modified"]
         item["trip_label"] = trips[item["trip"]]
@@ -257,13 +262,23 @@ def snapshot(db, columns, *, use_visual=True):
     items = []
     if use_visual:
         visual.attach(db, by_trip, fixes, revision)
-    for trip_rows in by_trip.values():
-        groups.extend(recover_trip(trip_rows, approvals, fixes, approximate))
+    for trip, trip_rows in by_trip.items():
+        trip_groups = recover_trip(trip_rows, approvals, fixes, approximate)
+        groups.extend(trip_groups)
+        gpx.locate(trip_rows, tracks.get(trip), approvals, approximate, trip_groups)
         for item in trip_rows:
-            visual.locate(item)
+            if not item.get("gpx"):
+                visual.locate(item)
+            if item.get("track_warning"):
+                item["reason"] += " · " + item["track_warning"]
         items.extend(trip_rows)
     items.sort(key=lambda x: (x["taken"] is None, x["taken"], x["name"], x["id"]))
-    return {"items": items, "groups": groups, "revision": revision.hexdigest()}
+    state = {"items": items, "groups": groups, "revision": revision.hexdigest()}
+    if use_visual:
+        state.update(explorer.journeys(items, tracks))
+    else:
+        state["tracks"] = tracks
+    return state
 
 
 def report(db, columns, action=None):
@@ -298,12 +313,17 @@ def report(db, columns, action=None):
             raise ValueError("Choose a valid visual match.")
         db.execute("UPDATE ai_checks SET dismissed=? WHERE photo=? AND anchor=?",
                    (verb == "dismiss", key, anchor))
-    elif verb in ("confirm", "locate", "reset", "publish", "unpublish"):
+    elif verb in ("confirm", "locate", "reset", "publish", "unpublish", "rate"):
         key = action.get("id")
         item = next((x for x in state["items"] if x["id"] == key), None)
         if not item or type(key) is not int:
             raise ValueError("Select an item first.")
-        if verb == "publish":
+        if verb == "rate":
+            stars = action.get("stars")
+            if item["kind"] != "photo" or type(stars) is not int or not 0 <= stars <= 5:
+                raise ValueError("Choose a photo and a rating from 0 to 5.")
+            db.execute("INSERT OR REPLACE INTO ratings VALUES (?,?)", (key, stars))
+        elif verb == "publish":
             if item["kind"] != "photo" or not item["has_preview"]:
                 raise ValueError("Choose a photo with a preview.")
             path, size, modified = db.execute(

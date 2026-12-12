@@ -30,7 +30,7 @@ SUPPORTED = VIDEO | {".jpg", ".jpeg", ".arw", ".heic", ".heif"}
 TAGS = ("Make", "Model", "LensModel", "FocalLength", "ExposureTime", "FNumber",
         "ISO", "DateTimeOriginal", "OffsetTimeOriginal", "CreateDate", "GPSLatitude",
         "GPSLongitude", "GPSLatitudeRef", "GPSLongitudeRef", "Duration",
-        "Orientation", "CreationDate")
+        "Orientation", "CreationDate", "Rating")
 NAMES = {"ISOSpeedRatings": "ISO", "PhotographicSensitivity": "ISO",
          "DateTimeDigitized": "CreateDate"}
 IMAGE_ERRORS = (OSError, ValueError, TypeError, SyntaxError, KeyError, Image.DecompressionBombError)
@@ -121,7 +121,7 @@ def python_tags(path: Path) -> dict:
             exif = image.getexif()
             fields = {**exif, **exif.get_ifd(ExifTags.IFD.Exif)}
             for key, value in fields.items():
-                tag = ExifTags.TAGS.get(key)
+                tag = "Rating" if key == 18246 else ExifTags.TAGS.get(key)
                 name = NAMES.get(tag, tag)
                 if name in TAGS and not name.startswith("GPS"):
                     result[name] = value

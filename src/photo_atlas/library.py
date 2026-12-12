@@ -8,7 +8,7 @@ from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
-from . import metadata as meta, recovery
+from . import metadata as meta, recovery, gpx
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS media (
@@ -58,7 +58,7 @@ BEGIN DELETE FROM public_photos WHERE media_id = old.id; END;
 CREATE TRIGGER IF NOT EXISTS clear_replaced_fix AFTER UPDATE OF size, modified ON media
 WHEN old.size != new.size OR old.modified != new.modified
 BEGIN DELETE FROM fixes WHERE media_id = old.id; END;
-"""
+""" + gpx.SCHEMA
 PUBLIC_COLUMNS = """id, name, kind, taken, offset, lat, lon, camera, lens, focal,
                     aperture, shutter, iso, duration, reader, preview IS NOT NULL AS has_preview"""
 
@@ -146,6 +146,11 @@ def import_files(root: Path, paths, force=False, *, folder=None, trip=None) -> C
                     db.execute(f"""INSERT INTO media ({columns}) VALUES ({placeholders})
                                ON CONFLICT(path) DO UPDATE SET {assignments}""", record)
                     assign(path)
+                    stars = meta.number(tags.get("Rating"))
+                    if kind == "photo" and stars in (1, 2, 3, 4, 5):
+                        # A local zero is a deliberate override of an embedded rating.
+                        db.execute("""INSERT OR IGNORE INTO ratings
+                                   SELECT id,? FROM media WHERE path=?""", (int(stars), str(path)))
                     counts["indexed"] += 1
 
         pending = []
@@ -190,6 +195,8 @@ def analyze(root: Path) -> str:
     lines = [f"{total} items · {located} geotagged · {total-located} without GPS · "
              f"{dated} dated · {cameras} cameras · {videos} videos"]
     report = review(root)
+    if report["tracks"]:
+        lines.append(f'{len(report["tracks"])} GPX files · {sum(bool(i.get("gpx")) for i in report["items"])} track estimates')
     for group in report["groups"]:
         seconds = group["approved"] if group["approved"] is not None else group["proposal"]
         state = "approved" if group["approved"] is not None else "proposed"

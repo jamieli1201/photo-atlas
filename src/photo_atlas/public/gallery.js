@@ -64,6 +64,16 @@ async function start() {
   const data = await response.json();
   photos = data.photos.map((item, index) => ({...item, id: index + 1}));
   places = photos.filter(located);
+  if (data.routes?.length) {
+    el("routes").hidden = el("route-note").hidden = false;
+    paths = data.routes;
+    el("routes").onclick = () => {
+      paths = paths.length ? [] : data.routes;
+      el("routes").setAttribute("aria-pressed", String(!!paths.length));
+      el("routes").textContent = paths.length ? "Hide routes" : "Show routes";
+      fitMap();
+    };
+  }
   el("privacy").textContent = "Locations are approximate. I round them to a " +
     data.grid_km + " km grid. The JPEGs have no GPS tags.";
   el("status").textContent = !photos.length ? "No public photos yet." :

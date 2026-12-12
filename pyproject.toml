@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "photo-atlas"
-version = "4.0.0"
-description = "Local photo mapping, optional visual recovery, content search and static publishing"
+version = "5.0.0"
+description = "Local photo mapping, GPX journeys, place profiles and private-by-default publishing"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

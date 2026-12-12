@@ -144,7 +144,119 @@ def check_destination(folder):
     raise ValueError("Choose an empty folder or an unchanged Photo Atlas export.")
 
 
-def build(db, stage, step, zones):
+def safe_edge(a, b, zones):
+    """Conservatively reject intersecting bounding boxes, even between fixes.
+
+    The shorter longitude arc and endpoint latitudes bound both screen-linear
+    and Mercator lines. A spherical cap touching a pole spans all longitudes.
+    Skip antimeridian and polar edges in public views to avoid projection seams.
+    """
+    if abs(a["lon"] - b["lon"]) >= 180 or max(abs(a["lat"]), abs(b["lat"])) > 85:
+        return False
+    for z in zones:
+        angle = (z["radius_m"] + 2) / 6371000
+        extent = math.degrees(angle)
+        if (min(a["lat"], b["lat"]) > z["lat"]+extent
+                or max(a["lat"], b["lat"]) < z["lat"]-extent):
+            continue
+        if abs(z["lat"]) + extent >= 90:
+            return False
+        span = math.degrees(math.asin(min(1, math.sin(angle)/math.cos(math.radians(z["lat"])))))
+        left, right = sorted([a["lon"], b["lon"]])
+        if any(left-span <= z["lon"]+k <= right+span for k in (-360, 0, 360)):
+            return False
+    return True
+
+
+def simplify(points, step, zones):
+    """Iterative Douglas–Peucker on grid coordinates. Recheck every shortcut."""
+    keep = {0, len(points)-1}
+    stack = [(0, len(points)-1)]
+    while stack:
+        i, j = stack.pop()
+        if j-i <= 1:
+            continue
+        a, b = points[i], points[j]
+        scale = math.cos(math.radians(a["lat"]))
+        x, y = (b["lon"]-a["lon"])*scale, b["lat"]-a["lat"]
+        norm = x*x + y*y
+
+        def deviation(k):
+            u, v = (points[k]["lon"]-a["lon"])*scale, points[k]["lat"]-a["lat"]
+            f = max(0, min(1, (x*u+y*v)/norm)) if norm else 0
+            return math.hypot(u-f*x, v-f*y) * 111.195
+
+        k = max(range(i+1, j), key=deviation)
+        if deviation(k) > step*.75 or not safe_edge(a, b, zones):
+            keep.add(k)
+            stack.extend([(i, k), (k, j)])
+    return [points[k] for k in sorted(keep)]
+
+
+def public_routes(rows, tracks, step, zones):
+    from .explorer import MAX_LINK
+    from collections import defaultdict
+    trips = defaultdict(list)
+    for row in rows:
+        if row["taken"] and row["lat"] is not None:
+            trips[row["trip"]].append(row)
+    result = []
+
+    def emit(points, source):
+        # Never join the two sides of a rejected edge. Round before simplifying
+        # so the number and density of the original samples stay private.
+        path = []
+        for a, b in zip(points, points[1:]):
+            p, q = rounded(a, step), rounded(b, step)
+            if not (safe_edge(a, b, zones) and safe_edge(p, q, zones)):
+                if len(path) > 1:
+                    result.append(dict(source=source, points=simplify(path, step, zones)))
+                path = []
+                continue
+            if not path:
+                path.append(p)
+            if q != p:
+                path.append(q)
+        if len(path) > 1:
+            result.append(dict(source=source, points=simplify(path, step, zones)))
+
+    for key, photos in trips.items():
+        if len(photos) < 2:
+            continue
+        start, end = recovery.seconds(photos[0]), recovery.seconds(photos[-1])
+        if start >= end:
+            continue
+        if tracks.get(key):
+            # Keep a recording only if it passes a published shot at the
+            # corresponding time. Don't disclose unrelated files between trips.
+            from bisect import bisect_left
+            times = [recovery.seconds(p) for p in photos]
+            for pts, _, _ in tracks[key]:
+                window = [p for p in pts if start <= p["t"] <= end]
+                if len(window) < 2:
+                    continue
+                stamps = [p["t"] for p in pts]
+                for i in range(bisect_left(times, stamps[0]), len(times)):
+                    if times[i] > stamps[-1]:
+                        break
+                    pos = max(1, bisect_left(stamps, times[i]))
+                    a, b = pts[pos-1], pts[pos]
+                    f = (times[i]-a["t"])/(b["t"]-a["t"])
+                    near = dict(lat=a["lat"]+f*(b["lat"]-a["lat"]),
+                                lon=a["lon"]+f*((b["lon"]-a["lon"]+180)%360-180))
+                    if recovery.distance(near, photos[i]) <= 200:
+                        emit(window, "GPX")
+                        break
+        else:
+            # Estimated lines can use only photos actually written to this export.
+            for a, b in zip(photos, photos[1:]):
+                dt = recovery.seconds(b)-recovery.seconds(a)
+                if 0 < dt <= MAX_LINK and recovery.distance(a, b) <= recovery.MAX_SPEED * dt:
+                    emit([a, b], "Estimated")
+    return result
+
+
+def build(db, stage, step, zones, routes=False):
     static = server.ASSETS
     (stage / "vendor").mkdir()
     (stage / "photos").mkdir()
@@ -160,7 +272,9 @@ def build(db, stage, step, zones):
     # Keep the public map independent of AI-only pins. In an indexed library,
     # also use strong visual evidence to withhold potential zone conflicts.
     from . import visual
-    timeline = recovery.snapshot(db, library.PUBLIC_COLUMNS, use_visual=False)["items"]
+    snapshot = recovery.snapshot(db, library.PUBLIC_COLUMNS, use_visual=False)
+    timeline = snapshot["items"]
+    written = []
     if zones:
         fixes = {i["id"]: (i["lat"], i["lon"]) for i in timeline if i["manual"]}
         visual.attach(db, {0: timeline}, fixes, hashlib.sha256())
@@ -190,8 +304,11 @@ def build(db, stage, step, zones):
             check_size(len(jpg), total)
             target.write_bytes(jpg)
         photos.append(dict(src="./photos/" + name, **pin, **fields))
-    (stage / "photos.json").write_text(json.dumps({"grid_km": step, "photos": photos},
-                                                 allow_nan=False), encoding="utf-8")
+        written.append(item)
+    data = {"grid_km": step, "photos": photos}
+    if routes:
+        data["routes"] = public_routes(written, snapshot["tracks"], step, zones)
+    (stage / "photos.json").write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
     (stage / STAMP).write_text(json.dumps(inventory(stage), sort_keys=True), encoding="utf-8")
     sizes = [p.stat().st_size for p in stage.rglob("*") if p.is_file()]
     check_size(max(sizes), sum(sizes))
@@ -204,7 +321,7 @@ def check_size(largest, total):
                          "Select fewer photos. Previous output unchanged.")
 
 
-def export(root: Path, output: Path, config=None):
+def export(root: Path, output: Path, config=None, *, routes=False):
     root = root.expanduser().resolve()
     output = output.expanduser()
     if output.is_symlink() or getattr(output, "is_junction", lambda: False)():
@@ -233,7 +350,7 @@ def export(root: Path, output: Path, config=None):
         with tempfile.TemporaryDirectory(dir=output.parent, prefix=".atlas-stage-") as tmp:
             stage = Path(tmp) / "site"
             stage.mkdir()
-            result = build(db, stage, step, zones)
+            result = build(db, stage, step, zones, routes)
             check_destination(output)
             backup = Path(tmp) / "old"
             if output.exists():

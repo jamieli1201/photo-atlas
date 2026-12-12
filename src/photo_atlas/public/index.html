@@ -21,6 +21,7 @@
     <dialog id="guide" aria-labelledby="guide-title">
       <h2 id="guide-title">How it works</h2>
       <p>Pick a pin to see photos from that area. Choose a frame to center the map. Open the main photo for a larger view.</p>
+      <p id="route-note" hidden>Solid lines follow a rounded track. Dashes connect approximate photo locations. Gaps are intentional.</p>
       <p id="privacy"></p>
       <form method="dialog"><button>Close</button></form>
     </dialog>
@@ -31,6 +32,7 @@
         <div id="side">
           <section id="map-shell" aria-label="Approximate photo locations">
             <div id="map"></div>
+            <canvas id="paths" aria-hidden="true"></canvas>
             <div id="pins"></div>
             <button id="fit">Fit map</button>
             <p id="map-note" hidden></p>
@@ -43,6 +45,7 @@
         </div>
       </div>
       <div class="controls">
+        <button id="routes" aria-pressed="true" hidden>Hide routes</button>
         <span id="count" aria-live="polite"></span>
         <button id="clear" hidden>All photos</button>
         <button id="prev" aria-label="Previous photo">←</button>

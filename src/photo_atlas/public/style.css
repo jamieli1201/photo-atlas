@@ -101,3 +101,5 @@ dialog p { margin: 16px 0; }
   #strip { margin-bottom: 8px; }
   .controls { margin: 10px 0 4px; gap: 6px; }
 }
+.controls { flex-wrap: wrap; }
+#paths { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }

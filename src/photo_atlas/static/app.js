@@ -17,6 +17,8 @@ function displayDate(item) {
 
 function showDetails(item) {
   showVisual(item);
+  el("rating-box").hidden = item?.kind !== "photo";
+  el("rating").value = String(item?.rating || 0);
   const photo = el("preview");
   photo.hidden = !item?.has_preview;
   if (item?.has_preview) {
@@ -73,6 +75,7 @@ function showDetails(item) {
 }
 
 function choose(index, center = true) {
+  if (center) syncJourney(strip[index]);
   const oldButton = el("strip").children[selected];
   if (oldButton) oldButton.setAttribute("aria-pressed", "false");
   selected = index;
@@ -117,6 +120,7 @@ function showStrip(group = null) {
     rail.append(button);
   });
   choose(strip.length ? 0 : -1, false);
+  updateExplorer();
 }
 
 function applyFilters() {
@@ -126,6 +130,8 @@ function applyFilters() {
   filtered = items.filter(item => {
     if (trip && String(item.trip) !== trip) return false;
     if (camera && (item.camera || "Unknown") !== camera) return false;
+    if (!matchesSettings(item)) return false;
+    if (scope === "gpx") return !!item.gpx;
     if (scope === "visual") return !!item.visual?.length;
     if (scope === "conflict") return !!item.conflict;
     if (scope === "review") return item.confidence !== "Verified";
@@ -134,7 +140,7 @@ function applyFilters() {
     if (scope === "missing") return !located(item);
     return scope === "all" || scope === item.confidence;
   });
-  filtered = rankSelection(filtered);
+  filtered = rankSelection(repeatSelection(filtered));
   places = filtered.filter(located);
   el("fit").disabled = !places.length;
   showStrip();
@@ -143,6 +149,7 @@ function applyFilters() {
 
 function resetView() {
   clearRanking();
+  resetExplorer();
   el("scope").value = "all";
   el("camera").value = "";
   el("trip").value = "";
@@ -159,6 +166,7 @@ function loadReview(data) {
   const previous = groups[Number(el("group").value)];
   items = data.items;
   groups = data.groups;
+  loadExplorer(data);
   revision = data.revision;
   const pending = groups.filter(group => group.approved === null).length;
   el("status").textContent = items.length
@@ -229,6 +237,7 @@ function saveClock(action) {
 
 async function persist(request) {
   if (saving) return;
+  pauseJourney();
   saving = true;
   const last = strip[selected]?.id;
   el("message").textContent = "Saving…";
@@ -264,6 +273,8 @@ async function start() {
   loadReview(data);
   el("library").textContent = data.demo ? "Demo library" : "Local library";
   el("demo-note").hidden = !data.demo;
+  if (data.demo && data.tracks.length) el("demo-note").textContent =
+    "Two synthetic visits. Approve +03:00:06 for Demo Camera to add ten track estimates.";
   if (!items.length) return;
   el("viewer").hidden = false;
   for (const name of [...new Set(items.map(item => item.camera || "Unknown"))].sort()) {
@@ -310,6 +321,7 @@ async function start() {
       el("strip").children[to].focus({preventScroll: true});
     }
   };
+  setupExplorer();
   watchLayout();
   resetView();
   if (data.map) {

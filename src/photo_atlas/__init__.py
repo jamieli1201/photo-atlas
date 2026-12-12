@@ -1,1 +1,1 @@
-"""Photo Atlas V4 · Intelligence."""
+"""Photo Atlas V5 · Explorer."""

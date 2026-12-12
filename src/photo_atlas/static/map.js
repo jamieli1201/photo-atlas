@@ -72,8 +72,9 @@ function fitMap() {
   overview = true;
   map?.stop();
   map?.resize();
-  if (places.length) {
-    const [sw, ne] = bounds(places);
+  const visible = places.concat(paths.flatMap(line => line.points), stopLabels);
+  if (visible.length) {
+    const [sw, ne] = bounds(visible);
     if (map) {
       sw[1] = mercator(sw[1]);
       ne[1] = mercator(ne[1]);
@@ -142,6 +143,7 @@ function schedulePins() {
   requestAnimationFrame(() => {
     queued = false;
     const layer = el("pins");
+    drawPaths(layer.clientWidth, layer.clientHeight);
     const pins = clusters(places, layer.clientWidth, layer.clientHeight);
     const focus = layer.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     layer.replaceChildren();
@@ -196,4 +198,73 @@ async function loadMap(onClick) {
   map.setStyle(await response.json(), {diff: false});
   offline = false;
   refreshMap();
+}
+
+// Both viewers draw on the same projection, including the offline coordinate grid.
+let paths = [];
+let stopLabels = [];
+let shade = false;
+let onProject = null;
+
+function drawPaths(width, height) {
+  const canvas = el("paths");
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.scale(dpr, dpr);
+  const css = getComputedStyle(document.documentElement);
+  const ink = css.getPropertyValue("--ink");
+  const accent = css.getPropertyValue("--accent");
+  const bg = css.getPropertyValue("--bg");
+  ctx.lineJoin = ctx.lineCap = "round";
+  for (const line of paths) {
+    const first = line.points[0];
+    const estimated = line.source !== "GPX";
+    let prev;
+    ctx.beginPath();
+    for (const p of line.points) {
+      const pos = project(p, width, height);
+      const center = map ? map.getCenter().lng : plotCenter[0];
+      const lon = nearby(p.lon, center);
+      if (prev === undefined || Math.abs(lon - prev) > 180) ctx.moveTo(pos.x, pos.y);
+      else ctx.lineTo(pos.x, pos.y);
+      prev = lon;
+    }
+    ctx.setLineDash([]);
+    if (shade && line.radius) {
+      const north = project({...first, lat: first.lat + line.radius / 111195}, width, height);
+      ctx.lineWidth = Math.max(9, Math.min(140, 2 * Math.abs(north.y - project(first, width, height).y)));
+      ctx.globalAlpha = .15;
+      ctx.strokeStyle = accent;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    ctx.strokeStyle = bg;
+    ctx.lineWidth = 5;
+    if (estimated) ctx.setLineDash([6, 7]);
+    ctx.stroke();
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = estimated ? ink : accent;
+    ctx.stroke();
+  }
+  ctx.font = "600 12px system-ui";
+  ctx.textAlign = "center";
+  const drawn = [];
+  for (const p of stopLabels) {
+    const {x, y} = project(p, width, height);
+    if (x < 0 || x > width || y < 0 || y > height) continue;
+    const label = p.label;
+    const w = ctx.measureText(label).width + 14;
+    const cx = Math.max(w/2, Math.min(width-w/2, x));
+    const cy = y < 55 || (cx+w/2 > width-50 && y < 128) ? y+35 : y-35;
+    if (drawn.some(r => Math.abs(r.x-cx) < (w+r.w)/2 && Math.abs(r.y-cy) < 24)) continue;
+    drawn.push({x:cx, y:cy, w});
+    ctx.fillStyle = ink;
+    ctx.fillRect(cx-w/2, cy-11, w, 22);
+    ctx.fillStyle = bg;
+    ctx.fillText(label, cx, cy+4);
+  }
+  onProject?.();
 }

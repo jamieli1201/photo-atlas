@@ -24,3 +24,4 @@ jobs:
       - run: python -m pytest -q
       - run: photo-atlas doctor
       - run: photo-atlas demo --no-serve
+      - run: photo-atlas demo --explorer --no-serve
