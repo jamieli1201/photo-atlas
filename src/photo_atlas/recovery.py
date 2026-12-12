@@ -2,7 +2,8 @@
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import datetime, timedelta
-from hashlib import sha256
+from hashlib import file_digest, sha256
+from pathlib import Path
 import math
 from statistics import median
 
@@ -221,11 +222,13 @@ def snapshot(db, columns):
     approvals = {(trip, cam): (sec, origin, slope) for trip, cam, sec, origin, slope in
                  db.execute("SELECT * FROM clocks ORDER BY trip,camera")}
     fixes = {key: (lat, lon) for key, lat, lon in db.execute("SELECT * FROM fixes ORDER BY media_id")}
-    revision = sha256(repr((approvals, fixes)).encode())
+    marked = dict(db.execute("SELECT media_id,digest FROM public_photos ORDER BY media_id"))
+    revision = sha256(repr((approvals, fixes, marked)).encode())
     by_trip = defaultdict(list)
     for row in rows:
         revision.update(repr(tuple(row)).encode())
         item = dict(row)
+        item["public"] = item["id"] in marked
         del item["size"], item["modified"]
         item["trip_label"] = trips[item["trip"]]
         by_trip[item["trip"]].append(item)
@@ -259,12 +262,29 @@ def report(db, columns, action=None):
             slope = group["slope"] if value == group["proposal"] else 0
             db.execute("INSERT OR REPLACE INTO clocks VALUES (?,?,?,?,?)",
                        (*key, value, group["origin"], slope))
-    elif verb in ("confirm", "locate", "reset"):
+    elif verb in ("confirm", "locate", "reset", "publish", "unpublish"):
         key = action.get("id")
         item = next((x for x in state["items"] if x["id"] == key), None)
         if not item or type(key) is not int:
             raise ValueError("Select an item first.")
-        if verb == "reset":
+        if verb == "publish":
+            if item["kind"] != "photo" or not item["has_preview"]:
+                raise ValueError("Choose a photo with a preview.")
+            path, size, modified = db.execute(
+                "SELECT path,size,modified FROM media WHERE id=?", (key,)).fetchone()
+            path = Path(path)
+            try:
+                stat = path.stat()
+                if path.is_symlink() or (stat.st_size, stat.st_mtime_ns) != (size, modified):
+                    raise ValueError("Photo changed. Import it again before marking it public.")
+                with path.open("rb") as stream:
+                    digest = file_digest(stream, "sha256").hexdigest()
+            except OSError as exc:
+                raise ValueError("Original unavailable. Reconnect the drive or reimport.") from exc
+            db.execute("INSERT OR REPLACE INTO public_photos VALUES (?,?)", (key, digest))
+        elif verb == "unpublish":
+            db.execute("DELETE FROM public_photos WHERE media_id=?", (key,))
+        elif verb == "reset":
             db.execute("DELETE FROM fixes WHERE media_id=?", (key,))
         else:
             coords = item if verb == "confirm" else action

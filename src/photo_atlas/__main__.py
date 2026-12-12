@@ -3,7 +3,7 @@ import argparse
 import sqlite3
 from pathlib import Path
 
-from . import demo, library, metadata, server
+from . import demo, library, metadata, publisher, server
 
 
 def main(argv=None):
@@ -16,6 +16,9 @@ def main(argv=None):
     ingest.add_argument("--trip", help="group phone and camera folders under one trip name")
     ingest.add_argument("--refresh", action="store_true", help="also re-read unchanged files")
     commands.add_parser("analyze", help="summarize recorded location and time coverage")
+    export = commands.add_parser("export", help="build a static gallery of marked photos")
+    export.add_argument("out_folder", type=Path)
+    export.add_argument("--config", type=Path, help="privacy TOML (default: library/publish.toml)")
     commands.add_parser("xmp", help="write confirmed photo locations to sidecars inside the library")
     for command, help_text in (("serve", "open your catalog"), ("demo", "create and open a separate demo")):
         viewer = commands.add_parser(command, help=help_text)
@@ -46,6 +49,9 @@ def main(argv=None):
             counts = library.import_files(root, library.scan(folder, root), args.refresh,
                                           folder=folder, trip=trip)
             print(", ".join(f"{count} {label}" for label, count in counts.items()) or "No supported media.")
+        elif args.command == "export":
+            print(publisher.export(root, args.out_folder, args.config))
+            return
         elif args.command == "xmp":
             print(library.write_sidecars(root))
             return

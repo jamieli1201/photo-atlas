@@ -1,0 +1,9 @@
+# Copy to ~/.photo-atlas/publish.toml or pass --config with a private path.
+# Set the approximate distance between grid points in kilometers.
+grid_km = 1.0
+
+# Uncomment all four lines per circle. Replace these placeholder coordinates.
+# [[zones]]
+# lat = 0.0
+# lon = 0.0
+# radius_m = 1500

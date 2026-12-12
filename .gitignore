@@ -28,3 +28,6 @@ models/
 *.[mM][pP]4
 *.[dD][nN][gG]
 *.[pP][nN][gG]
+publish.toml
+public-atlas/
+.atlas-stage-*/

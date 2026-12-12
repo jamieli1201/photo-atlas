@@ -43,6 +43,13 @@ CREATE TABLE IF NOT EXISTS clocks (
 CREATE TABLE IF NOT EXISTS fixes (
     media_id INTEGER PRIMARY KEY REFERENCES media(id), lat REAL NOT NULL, lon REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS public_photos (
+    media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+    digest TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS unmark_replaced_photo AFTER UPDATE OF size, modified ON media
+WHEN old.size != new.size OR old.modified != new.modified
+BEGIN DELETE FROM public_photos WHERE media_id = old.id; END;
 CREATE TRIGGER IF NOT EXISTS clear_replaced_fix AFTER UPDATE OF size, modified ON media
 WHEN old.size != new.size OR old.modified != new.modified
 BEGIN DELETE FROM fixes WHERE media_id = old.id; END;

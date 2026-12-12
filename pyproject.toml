@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "photo-atlas"
-version = "2.0.0"
-description = "Local photo mapping, camera clock review and GPS recovery"
+version = "3.0.0"
+description = "Local photo mapping, GPS recovery and private-by-default static publishing"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -23,7 +23,7 @@ test = ["pytest>=8.4,<10", "playwright>=1.52,<2", "setuptools>=77"]
 photo-atlas = "photo_atlas.__main__:main"
 
 [tool.setuptools.package-data]
-photo_atlas = ["static/*", "static/vendor/*"]
+photo_atlas = ["static/*", "static/vendor/*", "public/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

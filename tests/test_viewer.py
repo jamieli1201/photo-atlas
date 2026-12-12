@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
-from photo_atlas import demo, library, server
+from photo_atlas import demo, library, publisher, server
 
 try:
     from playwright.sync_api import expect, sync_playwright
@@ -45,6 +45,7 @@ class ViewerTests(unittest.TestCase):
                         page.reload()
                         self.controls(page)
                         self.recovery(page)
+                        self.gallery(page, root)
                         self.assertEqual(errors, [])
                     finally:
                         browser.close()
@@ -53,12 +54,96 @@ class ViewerTests(unittest.TestCase):
                 worker.join()
                 httpd.server_close()
 
+    def pins(self, page, count):
+        page.wait_for_function("""n => {
+          const box = document.getElementById("pins").getBoundingClientRect();
+          const buttons = Array.from(document.querySelectorAll("#pins button"));
+          return buttons.reduce((sum, b) => sum + Number(b.textContent), 0) === n &&
+            buttons.every(b => {
+              const r = b.getBoundingClientRect();
+              return r.left >= box.left && r.top >= box.top &&
+                     r.right <= box.right && r.bottom <= box.bottom;
+            });
+        }""", arg=count, timeout=5000)
+
+    def gallery(self, page, root):
+        # Exercise the exact output at a nested URL without another HTTP listener.
+        db = root / "db"
+        state = library.review(db)
+        # Spread pins over multiple continents to reproduce tall-screen clipping.
+        locations = [(37.75, -122.5), (-33, 151), (63, -21), (20, 70)]
+        for index, item in enumerate(state["items"][:10]):
+            lat, lon = locations[index % len(locations)]
+            state = library.review(db, dict(action="locate", id=item["id"], lat=lat, lon=lon,
+                                            revision=state["revision"]))
+            state = library.review(db, dict(action="publish", id=item["id"], revision=state["revision"]))
+        folder = root / "public"
+        publisher.export(db, folder)
+        url = "https://example.test/photo-atlas/"
+
+        def asset(route):
+            name = route.request.url[len(url):] or "index.html"
+            mime = {".mjs": "text/javascript", ".js": "text/javascript",
+                    ".html": "text/html", ".json": "application/json",
+                    ".jpg": "image/jpeg", ".css": "text/css"}
+            path = folder / name
+            route.fulfill(body=path.read_bytes(), content_type=mime[path.suffix])
+
+        page.route(url + "**", asset)
+        page.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(body="", content_type="text/css"))
+        for width in [1280, 390]:
+            page.set_viewport_size(dict(width=width, height=850))
+            page.goto(url)
+            film = page.locator("#strip button")
+            expect(film).to_have_count(10)
+            expect(page.locator(".maplibregl-canvas")).to_have_count(1)
+            expect(page.locator("#map-note")).to_be_hidden()
+            self.pins(page, 10)
+            page.locator("#help").click()
+            page.locator("#guide button").click()
+            page.locator("#open").click()
+            expect(page.locator("#lightbox")).to_be_visible()
+            page.locator("#lightbox button").click()
+            page.locator("#next").click()
+            expect(page.locator("#count")).to_have_text("2 / 10")
+            page.locator("#prev").click()
+            film.nth(5).click()
+            film.nth(5).press("ArrowLeft")
+            expect(page.locator("#count")).to_have_text("5 / 10")
+            page.locator("#fit").click()
+            self.pins(page, 10)
+            page.locator("#pins button").first.click()
+            expect(page.locator("#clear")).to_be_visible()
+            page.locator("#clear").click()
+            expect(film).to_have_count(10)
+            page.reload()
+            expect(page.locator("#count")).to_have_text("1 / 10")
+            self.pins(page, 10)
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
     def controls(self, page):
         film = page.locator("#strip button")
         scope = page.locator("#scope")
         camera = page.locator("#camera")
         expect(film).to_have_count(23)
         expect(page.locator("#map-note")).to_be_hidden()
+        self.pins(page, 10)
+        film.first.click()
+        scope.select_option("gps")
+        self.pins(page, 10)
+        page.locator("#public").click()
+        expect(page.locator("#public")).to_have_attribute("aria-pressed", "true")
+        scope.select_option("public")
+        expect(film).to_have_count(1)
+        self.pins(page, 1)
+        page.reload()
+        expect(scope).to_have_value("all")
+        self.pins(page, 10)
+        scope.select_option("public")
+        page.locator("#public").click()
+        expect(film).to_have_count(0)
+        self.pins(page, 0)
+        scope.select_option("all")
         page.locator("#help").click()
         expect(page.locator("dialog")).to_be_visible()
         page.get_by_role("button", name="Close", exact=True).click()
@@ -66,9 +151,11 @@ class ViewerTests(unittest.TestCase):
         for mode, count in [("gps", 10), ("missing", 13), ("all", 23)]:
             scope.select_option(mode)
             expect(film).to_have_count(count)
+            self.pins(page, 0 if mode == "missing" else 10)
         for name, count in [("Demo Phone", 10), ("Demo Camera", 13), ("", 23)]:
             camera.select_option(name)
             expect(film).to_have_count(count)
+            self.pins(page, 0 if name == "Demo Camera" else 10)
         scope.select_option("gps")
         camera.select_option("Demo Camera")
         expect(film).to_have_count(0)
@@ -122,6 +209,8 @@ class ViewerTests(unittest.TestCase):
                             ("Low", 0), ("Unknown", 3), ("gps", 20), ("missing", 3), ("all", 23)]:
             scope.select_option(mode)
             expect(film).to_have_count(count)
+            self.pins(page, {"review": 10, "Verified": 10, "High": 10,
+                             "gps": 20, "all": 20}.get(mode, 0))
         scope.select_option("High")
         page.locator("#confirm").click()
         expect(film).to_have_count(9)

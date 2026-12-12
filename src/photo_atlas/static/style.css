@@ -174,6 +174,7 @@ input {
   max-width: 100%;
   color: var(--ink);
 }
+button#public[aria-pressed=true] { background: var(--soft); border-color: var(--accent); }
 button.primary { background: var(--accent); color: var(--bg); }
 button.primary:hover:enabled { background: var(--ink); }
 #evidence > div { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; border-top: 1px solid var(--border); padding: 6px 0; }
@@ -184,7 +185,6 @@ button.primary:hover:enabled { background: var(--ink); }
   #evidence > div { display: flex; flex-direction: column; gap: 2px; }
   .clock-form label { width: 100%; }
   .filters #clear { grid-row: 3; }
-  .filters #reset { grid-row: 3; }
 }
 @media (max-width: 850px) {
   .stage { grid-template-columns: 1fr; }
@@ -199,7 +199,7 @@ button.primary:hover:enabled { background: var(--ink); }
 }
 @media (max-width: 600px) {
   .filters { display: grid; grid-template-columns: 1fr 1fr; }
-  .filters button { grid-row: 2; }
+  .filters button { align-self: end; }
   #reset { grid-column: 2; }
   #detail { display: block; }
   .frame { height: 23vh; }

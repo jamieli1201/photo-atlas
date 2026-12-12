@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from . import library, metadata, recovery
 
 ASSETS = Path(__file__).parent / "static"
-LOCAL = {"index.html": "text/html", "app.js": "text/javascript", "style.css": "text/css"}
+LOCAL = {"map.js": "text/javascript", "index.html": "text/html", "app.js": "text/javascript", "style.css": "text/css"}
 MAP_FILES = {"maplibre-gl.mjs": "text/javascript", "maplibre-gl-worker.mjs": "text/javascript",
              "maplibre-gl.css": "text/css"}
 
