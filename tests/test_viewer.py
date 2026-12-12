@@ -45,7 +45,12 @@ class ViewerTests(unittest.TestCase):
                         self.recovery(page)
                         page.set_viewport_size({"width": 390, "height": 844})
                         page.reload()
-                        self.controls(page)
+                        try:
+                            self.controls(page)
+                        except AssertionError as exc:
+                            catalog = page.evaluate(
+                                "fetch('catalog').then(async r => r.status + ' ' + (await r.text()).slice(0, 1500))")
+                            raise AssertionError(f"{exc}\ncatalog after reload: {catalog}\npage errors: {errors}") from None
                         self.recovery(page)
                         self.gallery(page, root)
                         self.assertEqual(errors, [])
