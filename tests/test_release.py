@@ -336,13 +336,21 @@ def test_moss_themes_contrast_and_icons():
                     )
                     assert b / a >= 4.5, (site, fg, bg)
     src = ROOT / "src/photo_atlas/static"
+    seen = []
     for file in [
         src / "atlas.ico",
         src / "atlas.png",
         ROOT / "Photo Atlas.app/Contents/Resources/Atlas.icns",
     ]:
         with Image.open(file) as im:
-            assert im.convert("RGB").getpixel((im.width // 2, im.height // 10)) == (61, 90, 42)
+            # All three carry the same artwork: warm sunrise sky at the top, dark ridge at the bottom.
+            rgb = im.convert("RGB")
+            sky = rgb.getpixel((im.width // 2, im.height * 3 // 20))
+            ridge = rgb.getpixel((im.width // 2, im.height * 17 // 20))
+            assert sky[0] > sky[1] > sky[2] and sum(sky) > 550, (file, sky)
+            assert sum(ridge) < 200, (file, ridge)
+            seen.append(sky)
+    assert max(abs(a - b) for x in seen for y in seen for a, b in zip(x, y)) < 24
 
 
 def test_update_controls(session, monkeypatch):
