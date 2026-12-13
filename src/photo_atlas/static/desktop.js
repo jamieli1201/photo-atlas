@@ -38,7 +38,7 @@ const pick = kind => command("pick", {kind});
 async function follow(id, title) {
   for (;;) {
     const state = await command("status");
-    if (state.id !== id) throw new Error("Task changed. Check the library.");
+    if (state.id !== id) throw new Error("Task changed. Check your trip.");
     task = state;
     const bar = el("task-progress");
     el("task").hidden = false;
@@ -146,18 +146,18 @@ function refreshDesktop() {
     if (b.id === active) b.setAttribute("aria-current","page");
     else b.removeAttribute("aria-current");
   }
-  el("section-name").textContent = review ? "Needs review" : active === "public-open" ? "Public picks" :
+  el("section-name").textContent = review ? "Needs review" : active === "public-open" ? "Website picks" :
     active === "search-open" ? "Search results" : el("trip").value ? el("trip").selectedOptions[0].text : "Trips";
   el("pending").textContent = items.filter(p => p.confidence !== "Verified").length;
   el("marked").textContent = items.filter(p => p.public).length;
   el("totals").textContent = strip.length + (strip.length === 1 ? " item · " : " items · ") +
     strip.filter(located).length + " mapped" +
-    (desktop.demo ? " · Sample library" : "");
+    (desktop.demo ? " · Sample trip" : "");
   el("queue-tip").hidden = !review;
   refreshGuide(review);
   el("nothing").hidden = !!strip.length;
   el("nothing").textContent = review ? "No more photos to review in this selection." :
-    scope === "public" ? "Choose Mark public on a photo to include it here." : "No matches. Reset the filters or change your search.";
+    scope === "public" ? "Choose Include on website map on a photo to include it here." : "No matches. Reset the filters or change your search.";
   el("clock-open").hidden = !groups.length;
   el("clock-open").textContent = "Camera clocks · " + el("clock-count").textContent;
   el("grid").hidden = !gridActive || !strip.length;
@@ -290,6 +290,7 @@ async function inset(container, draft) {
       area.append(readout);
     }
     mapInset = v;
+    satelliteControl(v,area);
     v.addControl(new api.NavigationControl({showCompass:false}));
     if (points.length) v.fitBounds(bounds(points),{padding:40,maxZoom:13,animate:false});
     else if (pack) v.fitBounds(pack.bounds,{padding:20,animate:false});
@@ -316,7 +317,7 @@ async function inset(container, draft) {
       if (!located(p)) return;
       const pin = make("button",String(i+1),()=>selectPublic(i));
       pin.className = "draft-pin";
-      pin.title = "Show public photo " + (i+1);
+      pin.title = "Show website photo " + (i+1);
       new api.Marker({element:pin}).setLngLat([p.lon,p.lat]).addTo(v);
     });
     if (!pack && !desktop.offline && !el("local-only").checked) {
@@ -333,6 +334,10 @@ async function inset(container, draft) {
 function preferences(tab = "storage") {
   showPanel("preferences", "Settings");
   el("current-path").textContent = desktop.root;
+  el("remember-trips").checked = desktop.remember;
+  el("sat-key").value = "";
+  el("sat-key").placeholder = desktop.hasKey ? "Key saved" : "Paste key";
+  el("clear-key").disabled = !desktop.hasKey;
   el("local-only").checked = desktop.offline;
   el("local-only").disabled = desktop.locked;
   el("app-version").textContent = desktop.version;
@@ -367,7 +372,7 @@ function resetUpdates() {
   el("allow-updates").disabled = offline;
   el("check-update").disabled = offline || !desktop.updates;
   el("update-hint").textContent = offline ? "Update checks are off in Offline only mode." :
-    "Check GitHub for stable releases on request. Your photos stay private. You install updates yourself.";
+    "Check GitHub for stable releases on request. Your photos stay on this device. You install updates yourself.";
   el("release").hidden = el("download-update").disabled = true;
   el("release-notes").textContent = el("update-result").textContent = el("expected-sum").textContent = "";
 }
@@ -435,9 +440,9 @@ function bindSettings() {
     if (el("use-ai").checked && !desktop.tools) {
       tabTo("extras"); throw new Error("Choose Download AI pack, or uncheck Enable AI tools.");
     }
-    const updated = await command("settings",{grid:el("grid-km").valueAsNumber,zones,
-      offline:el("local-only").checked,enabled:el("use-ai").checked});
-    reopen(updated.welcome ? "" : "Settings saved.");
+    await command("settings",{grid:el("grid-km").valueAsNumber,zones,
+      offline:el("local-only").checked,enabled:el("use-ai").checked,remember:el("remember-trips").checked});
+    reopen("Settings saved.");
   });
   handle("config-import",async () => {
     const [file] = await pick("config");
@@ -475,7 +480,10 @@ function bindSettings() {
     if (el("run-index").disabled) preferences("extras");
     else el("run-index").click();
   });
-  handle("xmp",async () => { await job("xmp",{},true); });
+  handle("xmp",async () => {
+    const [folder] = desktop.remember ? [{}] : await pick("destination");
+    if (folder) await job("xmp",{key:folder.key},true);
+  });
   handle("get-regions", async () => {
     if (el("local-only").checked) throw new Error("Disable Offline only and save settings before downloading.");
     const list = await job("regions");
@@ -603,7 +611,23 @@ function manage() {
 }
 function bindImport() {
   handle("new-trip",async () => {
-    if (desktop.demo) throw new Error("Return to your library before importing.");
+    if (!desktop.remember && (desktop.resume || items.length) && !desktop.demo) return discardReview();
+    await startFolders();
+  });
+  document.addEventListener("dragover",e=>e.preventDefault());
+  document.addEventListener("drop",guard(async e=>{
+    e.preventDefault();
+    if (e.isTrusted && e.dataTransfer?.files && window.chrome?.webview?.postMessageWithAdditionalObjects) {
+      window.chrome.webview.postMessageWithAdditionalObjects("FilesDropped", e.dataTransfer.files);
+    }
+    const dropped = await command("dropped");
+    if (!dropped.length) throw new Error("Drop a folder or use Choose trip folders.");
+    if (desktop.resume || (!desktop.remember && items.length)) throw new Error("Finish or clear the current review first.");
+    if (panel.open && panel.dataset.screen === "wizard") await addSources(dropped);
+    else await startFolders(dropped);
+  }));
+  async function startFolders(dropped) {
+    if (desktop.demo) throw new Error("Return to your photos first.");
     if (task) throw new Error("Wait for the current task to finish.");
     sources = [];
     showPanel("wizard","Add photos");
@@ -616,11 +640,11 @@ function bindImport() {
     await scanFolders();
     await detectCards();
     if (panel.open && panel.dataset.screen === "wizard") {
-      const folders = await pick("folder");
+      const folders = dropped || await pick("folder");
       if (folders.length) await addSources(folders);
       else el("pick-folder").textContent = "Choose folders";
     }
-  });
+  }
   handle("first-trip",()=>el("new-trip").click());
   handle("detect",detectCards);
   handle("pick-folder",async () => addSources(await pick("folder")));
@@ -650,7 +674,7 @@ function bindImport() {
   });
   for (const key of ["add-track","clear-tracks"]) handle(key,async () => {
     const clear = key === "clear-tracks";
-    if (clear && !confirm("Remove this trip’s tracks from the library? The GPX files stay untouched.")) return;
+    if (clear && !confirm("Remove this trip’s tracks from this review? The GPX files stay untouched.")) return;
     const files = clear ? [] : await pick("gpx");
     if (!clear && !files.length) return;
     reopen(await job("tracks",{trip:el("source-trip").selectedOptions[0].text,
@@ -676,19 +700,19 @@ async function showDraft() {
     const draft = await job("preview",{routes:el("include-routes").checked});
     if (!panel.open || panel.dataset.screen !== "publication") return;
     previewDraft = draft;
-    el("public-report").textContent = draft.report.replace("exported","ready to export") + " · " + (draft.routes?.length || 0) + " route sections";
-    el("risks").textContent = draft.warnings.join("\n");
+    el("public-report").textContent = plainWords(draft.report.replace("exported","ready for your website")) + " · " + (draft.routes?.length || 0) + " route sections";
+    el("risks").textContent = draft.warnings.map(plainWords).join("\n");
     el("public-grid").replaceChildren(...draft.photos.map((p,i) => {
       const b = make("button","", () => selectPublic(i));
       const thumb = new Image();
       thumb.loading = "lazy";
       thumb.src = "./draft/"+draft.token+"/"+p.src.split("/").pop();
-      thumb.alt = "Public photo "+(i+1);
+      thumb.alt = "Website photo "+(i+1);
       b.append(thumb,make("span",(i+1)+" · "+(p.date||"Undated")),make("span",located(p)?placeName(p):"No GPS"));
       return b;
     }));
     el("write-export").disabled = !draft.photos.length;
-    if (!draft.photos.length) el("public-report").append(" · No public photos remain. Check your picks and zones.");
+    if (!draft.photos.length) el("public-report").append(" · No website photos remain. Check your picks and zones.");
     inset("public-map",draft);
   } finally { el("include-routes").disabled = false; }
 }
@@ -714,7 +738,7 @@ function setupDesktop(data) {
   el("reading").textContent = "Reader · " + reader;
   el("organize").disabled = !items.length;
   el("new-trip").disabled = desktop.demo;
-  for (const id of ["publish-open","show-map","show-grid","queue-open","public-open","places-open","search-open","all-trips"]) {
+  for (const id of ["save-open","publish-open","show-map","show-grid","queue-open","public-open","places-open","search-open","all-trips"]) {
     el(id).disabled = !items.length;
   }
   el("ai-off").hidden = !!data.ai;
@@ -774,7 +798,7 @@ function setupDesktop(data) {
   el("large").ondblclick = () => magnify(zoom === 1 ? 2 : 1);
   document.addEventListener("keydown",deskKeys);
   bindImport(); bindSettings(); bindPublish();
-  bindGuide();
+  bindGuide(); bindSave();
   if (desktop.configError) notify(desktop.configError);
   command("status").then(s=>{
     if (s.id && !["failed","finished","cancelled"].includes(s.status) && !task) {

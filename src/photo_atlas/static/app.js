@@ -17,6 +17,7 @@ function displayDate(item) {
 
 function showDetails(item) {
   showVisual(item);
+  mapLinks(item);
   el("rating-box").hidden = item?.kind !== "photo";
   el("rating").value = String(item?.rating || 0);
   const photo = el("preview");
@@ -39,7 +40,7 @@ function showDetails(item) {
   el("position").hidden = true;
   if (!item) return;
   el("public").hidden = item.kind !== "photo" || !item.has_preview;
-  el("public").textContent = item.public ? "Public · Make private" : "Mark public";
+  el("public").textContent = item.public ? "On website map · Remove" : "Include on website map";
   el("public").setAttribute("aria-pressed", String(item.public));
   el("reason").textContent = locationReason(item);
   el("confirm").hidden = !located(item) || item.confidence === "Verified";
@@ -94,7 +95,7 @@ function choose(index, center = true) {
     syncGrid(index);
     showCheckPhoto(item);
   }
-  if (center && item && located(item)) focusMap(item);
+  if (center && item && located(item) && !checking()) focusEstimate(item);
   schedulePins();
 }
 
@@ -179,7 +180,7 @@ function loadReview(data) {
   revision = data.revision;
   const pending = groups.filter(group => group.approved === null).length;
   el("status").textContent = items.length
-    ? items.length + " items · " + items.filter(item => item.public).length + " public · " + items.filter(located).length + " mapped · " +
+    ? items.length + " items · " + items.filter(item => item.public).length + " on website map · " + items.filter(located).length + " mapped · " +
       items.filter(item => item.confidence !== "Verified").length + " need review · Reader: " + reader
     : "No items yet. Run photo-atlas import with your folder path, then reload.";
   el("clocks").hidden = !groups.length || Boolean(desktop && panel.dataset.screen !== "clocks");
@@ -374,11 +375,11 @@ async function persist(request) {
     const index = strip.findIndex(item => item.id === last);
     if (index >= 0) choose(index, false);
     else if (desktop && strip.length) choose(Math.min(prior,strip.length-1), false);
-    el("message").textContent = desktop && checking() && !panel.open ? "" : "Saved in this library.";
+    el("message").textContent = desktop && checking() && !panel.open ? "" : "Saved in this review.";
     if (desktop) {
       clearTimeout(savedTimer);
       savedTimer = setTimeout(() => {
-        if (el("message").textContent === "Saved in this library.") el("message").textContent = "";
+        if (el("message").textContent === "Saved in this review.") el("message").textContent = "";
       }, 1600);
     }
   } catch {
@@ -409,13 +410,14 @@ async function readCatalog() {
 async function start() {
   el("help").onclick = () => el("help-panel").showModal();
   const data = await readCatalog();
+  appleMapsAvailable = data.mac;
   reader = data.reader;
   if (data.ai) setupAI();
   loadReview(data);
-  el("library").textContent = data.demo ? "Demo library" : "Local library";
+  el("library").textContent = data.demo ? "Sample trip" : "My trips";
   el("demo-note").hidden = !data.demo;
   if (data.demo && data.tracks.length) el("demo-note").textContent = data.desktop ?
-    "This sample uses two synthetic visits. Return to my library brings you back to your own photos." :
+    "This sample uses two synthetic visits. Return to my photos brings you back to your own photos." :
     "Two synthetic visits. Approve +03:00:06 for Demo Camera to add ten track estimates.";
   if (data.desktop) setupDesktop(data);
   if (!items.length) return;
@@ -444,11 +446,13 @@ async function start() {
     el("longitude").value = item.lon ?? "";
     el("map-hint").hidden = !map;
     el("position").hidden = false;
+    schedulePins();
     if (checking()) el("pin-actions").hidden = true;
     el("latitude").focus();
   };
   el("cancel").onclick = () => {
     el("position").hidden = true;
+    schedulePins();
     if (checking()) {
       showCheckPhoto(strip[selected]);
       schedulePins();
@@ -513,5 +517,5 @@ document.addEventListener("DOMContentLoaded", () => start().catch(error => {
   retry.textContent = "Retry";
   retry.onclick = () => location.reload();
   el("status").after(retry);
-  el("status").textContent = "Couldn’t open this library. Restart Photo Atlas and reload.";
+  el("status").textContent = "Couldn’t open these photos. Restart Photo Atlas and reload.";
 }));

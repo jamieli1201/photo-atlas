@@ -123,6 +123,8 @@ def build():
             ".pmtiles",
         }:
             raise ValueError(f"Unexpected package content: {p.name}")
+    from exiftool import install
+    install(runtime / "exiftool")
     shutil.copy2(ROOT / "LICENSE", runtime / "Photo-Atlas-LICENSE.txt")
     launcher()
     run(interpreter, "-I", "-B", "-c", f"import photo_atlas; assert photo_atlas.__version__ == '{VERSION}'")

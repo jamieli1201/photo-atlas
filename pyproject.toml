@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "photo-atlas"
-version = "8.1.0"
+version = "8.2.0"
 description = "Local photo mapping, offline maps, aligned comparisons and private-by-default publishing"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -22,7 +22,7 @@ ai = [
     "torch>=2.10,<3", "torchvision>=0.25,<1", "open-clip-torch==3.3.0",
     "opencv-python-headless>=4.10,<5", "numpy>=1.26,<3", "safetensors>=0.5,<1", "certifi>=2024.7",
 ]
-test = ["pytest>=8.4,<10", "playwright>=1.52,<2", "setuptools>=77"]
+test = ["imageio-ffmpeg==0.6.0", "pytest>=8.4,<10", "playwright>=1.52,<2", "setuptools>=77"]
 
 [project.gui-scripts]
 photo-atlas-desktop = "photo_atlas.desktop:launch"

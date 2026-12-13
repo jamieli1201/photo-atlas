@@ -353,6 +353,7 @@ def test_public_preview_integrity_and_exclusion(app, tmp_path):
 
 def test_native_window_menu_and_shutdown(tmp_path, monkeypatch):
     fake = Mock()
+    monkeypatch.setitem(sys.modules, "webview.dom", SimpleNamespace(_dnd_state={"paths": [], "num_listeners": 0}))
     menu = SimpleNamespace(Menu=lambda label, actions: actions, MenuAction=lambda label, fn: fn)
     monkeypatch.setitem(sys.modules, "webview", fake)
     monkeypatch.setitem(sys.modules, "webview.menu", menu)
@@ -508,6 +509,7 @@ def test_desktop_viewer(app, tmp_path, monkeypatch):
             expect(q("#marked")).to_have_text("1")
             q("#public-open").click()
             expect(film).to_have_count(1)
+            q("#save-open").click()
             q("#publish-open").click()
             expect(q("#pick-grid [aria-pressed=true]")).to_have_count(1)
             q("#next-share").click()
@@ -519,7 +521,7 @@ def test_desktop_viewer(app, tmp_path, monkeypatch):
             q("#include-routes").uncheck()
             expect(q("#write-export")).to_be_enabled()
             q("#write-export").click()
-            expect(q("#notice")).to_contain_text("1 exported", timeout=30000)
+            expect(q("#notice")).to_contain_text("1 saved for your website", timeout=30000)
             assert app.native.opened == [tmp_path / "photo-atlas"]
             q("#organize").click()
             q("#rename-value").fill("Updated")

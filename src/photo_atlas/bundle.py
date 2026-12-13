@@ -28,6 +28,9 @@ def main(args):
             raise RuntimeError("Missing Apple Photos reader.")
         if any(find_spec(name) for name in ("torch", "torchvision", "open_clip")):
             raise RuntimeError("The installer must not contain AI packages.")
+        from .metadata import exiftool
+        if not exiftool():
+            raise RuntimeError("Missing bundled ExifTool.")
         if args == ["--self-test"]:
             return desktop.self_test()
         with tempfile.TemporaryDirectory() as folder:

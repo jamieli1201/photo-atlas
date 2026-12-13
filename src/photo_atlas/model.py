@@ -3,7 +3,7 @@ import hashlib
 from importlib.util import find_spec
 import os
 import platform
-import shutil
+from .metadata import exiftool
 import ssl
 import sys
 import subprocess
@@ -86,7 +86,7 @@ def device_for(torch):
 def doctor(root):
     python = platform.python_version()
     lines = ["Python " + python + (" · OK" if sys.version_info >= (3, 11) else " · Install Python 3.12")]
-    tool = shutil.which("exiftool")
+    tool = exiftool()
     fix = "brew install exiftool" if sys.platform == "darwin" else (
         "winget install --id OliverBetz.ExifTool -e" if sys.platform == "win32" else "install libimage-exiftool-perl")
     if tool:

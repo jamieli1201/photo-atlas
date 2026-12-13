@@ -40,3 +40,11 @@ public-atlas/
 **/apple-originals/
 **/card-originals/
 .ruff_cache/
+**/.trip-cache/
+**/.last-save/
+**/.satellite-key
+**/.selected-trip.json
+**/.review-position
+**/.atlas-session
+**/.atlas-*/
+**/* (with locations)/

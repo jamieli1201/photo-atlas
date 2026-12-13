@@ -45,16 +45,25 @@ def python_reader() -> str:
     return " + ".join(parts)
 
 
+def exiftool():
+    from . import runtime
+    import sys
+    if runtime.app_dir:
+        path = Path(sys.prefix) / "exiftool" / ("exiftool.exe" if sys.platform == "win32" else "exiftool")
+        return str(path) if path.is_file() else None
+    return shutil.which("exiftool")
+
+
 def preferred_reader() -> str:
-    return "ExifTool" if shutil.which("exiftool") else python_reader()
+    return "ExifTool" if exiftool() else python_reader()
 
 
 def external_tags(paths: list[Path]) -> dict:
     """Batch read only the fields we need. Missing entries use the Python reader."""
-    exe = shutil.which("exiftool")
+    exe = exiftool()
     if not exe or not paths:
         return {}
-    args = [exe, "-j", "-n", "-charset", "filename=UTF8", "-api", "LargeFileSupport=1"]
+    args = [exe, "-config", "", "-j", "-n", "-charset", "filename=UTF8", "-api", "LargeFileSupport=1"]
     args.extend("-" + tag for tag in TAGS)
     # UTF-8 argument files work with non-ASCII filenames on Windows. A name
     # containing a line break must use the Python fallback, never a second arg.

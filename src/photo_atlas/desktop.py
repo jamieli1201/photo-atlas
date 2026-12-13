@@ -10,7 +10,7 @@ from threading import Thread
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from . import server
+from . import server, runtime
 from .studio import Studio
 
 
@@ -40,6 +40,24 @@ class Native:
         else:
             subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(folder)])
 
+    def enable_drop(self):
+        # pywebview 6.2.1's Element.on uses eval, disabled by our content
+        # policy. Consume the native WebKit/WebView2 drop queue directly.
+        from webview.dom import _dnd_state
+        self.drops = _dnd_state
+        self.drops["num_listeners"] += 1
+
+    def dropped(self):
+        import time
+
+        # WebView2 can deliver its native file objects after the DOM event.
+        for _ in range(20):
+            if self.drops["paths"]:
+                break
+            time.sleep(.025)
+        dropped, self.drops["paths"] = self.drops["paths"], []
+        return [Path(p) for _, p in dropped if Path(p).is_absolute() and Path(p).is_dir()]
+
     def menu(self):
         from webview.menu import Menu, MenuAction
 
@@ -51,12 +69,12 @@ class Native:
 
         return [
             Menu(
-                "Library",
+                "Trip",
                 [
                     action("Add photos", "new-trip"),
                     action("Organize trips", "organize"),
                     action("Analyze", "analyze"),
-                    action("Share", "publish-open"),
+                    action("Save", "save-open"),
                     action("Settings", "settings-open"),
                     MenuAction("Quit Photo Atlas", self.window.destroy),
                 ],
@@ -101,12 +119,13 @@ def launch(root=None, *, offline=False, explicit=False, smoke=False):
         info = NSBundle.mainBundle().infoDictionary()
         if info is not None and not info.get("NSPhotosLibraryUsageDescription"):
             info["NSPhotosLibraryUsageDescription"] = (
-                "Copy selected originals into your private Photo Atlas library."
+                "Read selected originals to help locate your trip photos."
             )
     native = Native()
     base = Path.home() / ".photo-atlas"
     root = initial_library(root, explicit=explicit)
-    studio = Studio(root, native, None if explicit else base / "desktop.json", offline, explicit)
+    studio = Studio(root, native, None if explicit else base / "desktop.json", offline, explicit,
+                    support=None if explicit else runtime.support())
     httpd, url = server.make_server(studio.root, studio=studio)
     worker = Thread(target=httpd.serve_forever, daemon=True)
     worker.start()
@@ -114,6 +133,7 @@ def launch(root=None, *, offline=False, explicit=False, smoke=False):
         native.window = webview.create_window(
             "Photo Atlas", url, width=1420, height=910, min_size=(800, 600), text_select=True
         )
+        native.enable_drop()
         icon = "atlas.ico" if sys.platform == "win32" else "atlas.png"
         ready = []
 
@@ -217,6 +237,11 @@ def self_test():
             with Image.open(next((site / "photos").glob("*.jpg"))) as image:
                 if 34853 in image.getexif() or len(preview["photos"]) != 1 or list(site.rglob("*.pmtiles")):
                     raise RuntimeError("Unexpected public output.")
+            from . import metadata, writer
+            if metadata.exiftool():
+                photo = base / "roundtrip.jpg"
+                Image.new("RGB", (32, 32)).save(photo)
+                writer.write(photo, dict(position=[37.7, -119.55], time="2026-06-18T09:00:00", radius=50))
             print("PASS · 34 demo items · +03:00:06 detected · 1 public JPEG · no GPS or map packs")
         finally:
             httpd.shutdown()

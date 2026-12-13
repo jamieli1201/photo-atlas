@@ -378,6 +378,7 @@ class Track:
 def recover_trip(rows, approvals, fixes, approximate=(), details=None):
     groups = []
     cameras = defaultdict(list)
+    videos = defaultdict(list)
     tagged = []
     for item in rows:
         item.update(recorded=item["taken"], manual=item["id"] in fixes, radius=None,
@@ -388,6 +389,9 @@ def recover_trip(rows, approvals, fixes, approximate=(), details=None):
                 tagged.append(item)
         elif item["camera"] and item["kind"] == "photo":
             cameras[item["camera"]].append(item)
+        elif item["camera"] and item["kind"] == "video" and item["taken"]:
+            videos[item["camera"]].append(item)
+            item["reason"] = "Video metadata only"
         elif item["taken"]:
             item["reason"] = "No camera model" if item["kind"] == "photo" else "Video metadata only"
         if item["manual"]:
@@ -411,8 +415,10 @@ def recover_trip(rows, approvals, fixes, approximate=(), details=None):
                 p["clock_target"] = True
                 if is_phone(p):
                     p["clock_reference"] = "phone"
-    for camera, shots in sorted(cameras.items()):
-        trip = shots[0]["trip"]
+    for camera in sorted(cameras.keys() | videos.keys()):
+        shots = cameras[camera]
+        members = shots + videos[camera]
+        trip = members[0]["trip"]
         anchors = [p for p in (phones or tagged) if p["camera"] != camera]
         track = Track(anchors)
         pairs = visual.clock_pairs(shots, phones) if phones and any("visual" in s for s in shots) else []
@@ -429,7 +435,7 @@ def recover_trip(rows, approvals, fixes, approximate=(), details=None):
                 clock.update(proposal=zone, coarse=True)
             clock.update(visual_pairs=pairs[:6], visual_count=len(pairs), visual_zone=zone)
         approved = approvals.get((trip, camera))
-        clock.update(camera=camera, trip=trip, label=shots[0]["trip_label"], photos=len(shots),
+        clock.update(camera=camera, trip=trip, label=members[0]["trip_label"], photos=len(members),
                      anchors=len(anchors), approved=approved[0] if approved else None,
                      active_slope=approved[2] if approved else 0)
         if (trip, camera) in approximate:
@@ -443,7 +449,8 @@ def recover_trip(rows, approvals, fixes, approximate=(), details=None):
             clock["selected_pair"] = {"phone": phone, "shot": shot}
         if margin:
             clock["timing_margin"] = margin
-        for item in shots:
+        # Videos can use the approved camera clock, but never vote for it.
+        for item in members:
             if not item["taken"]:
                 continue
             t = seconds(item)

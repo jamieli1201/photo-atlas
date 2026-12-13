@@ -300,12 +300,12 @@ def preview(root: Path, media_id: int) -> bytes | None:
         return row[0] if row else None
 
 
-def write_sidecars(root: Path) -> str:
+def write_sidecars(root: Path, destination=None) -> str:
     """Explicit, separate output for manual and confirmed locations only."""
     rows = [item for item in review(root)["items"] if item["manual"] and item["kind"] == "photo"]
     if not rows:
         return "No confirmed photo locations to write."
-    parent = root / "xmp"
+    parent = (destination or root) / "xmp"
     if parent.is_symlink():
         raise ValueError("Choose a library without a linked sidecar folder.")
     parent.mkdir(exist_ok=True)

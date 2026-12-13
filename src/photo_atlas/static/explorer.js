@@ -393,7 +393,7 @@ function resetExplorer() {
 }
 
 function setupExplorer() {
-  onProject = paintCursor;
+  onProject = () => { paintCursor(); paintEstimate(); };
   for (const id of [...Object.keys(settingFields), "minimum", "returns"]) el(id).onchange = applyFilters;
   for (const id of ["recorded","estimated","stops","uncertainty"]) el(id).onchange = () => {
     drawRoutes();

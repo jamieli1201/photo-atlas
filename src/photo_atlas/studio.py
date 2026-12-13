@@ -14,8 +14,9 @@ from pathlib import Path
 from threading import RLock
 from uuid import uuid4
 
-from . import __version__, demo, gpx, library, model, packs, publisher, recovery, trips, runtime, updates
+from . import __version__, saving, demo, gpx, library, model, packs, publisher, recovery, trips, runtime, updates
 from .jobs import Job, progress
+from .sessions import Trips
 
 TERMINAL = {"finished", "cancelled", "failed"}
 
@@ -90,12 +91,15 @@ def install_ai(cuda):
 
 def check(root):
     progress("Checking this computer")
+    location = root
+    while not location.exists() and location.parent != location:
+        location = location.parent
     report = model.doctor(root).splitlines()
     lines = [
         f"Python {platform.python_version()} · ready",
         next(
             (s.split(" · ")[0] + " · ready" for s in report if re.match(r"ExifTool \d", s)),
-            "Built-in photo reader active. ExifTool is optional.",
+            "Built-in reader active. Use the installer for saving files.",
         ),
     ]
     lines += [s for s in report if s.startswith("Torch ")]
@@ -113,7 +117,7 @@ def check(root):
     lines += [
         "Photo search installed" if ready else "Optional AI tools missing or unavailable",
         "Search model verified" if cached else "Search model missing or incomplete",
-        f"{len(packs.installed(root))} offline maps · {shutil.disk_usage(root).free / 1e9:.1f} GB free",
+        f"{len(packs.installed(root))} offline maps · {shutil.disk_usage(location).free / 1e9:.1f} GB free",
     ]
     return dict(lines=lines, fix=not (ready and cached))
 
@@ -133,7 +137,7 @@ def photos_access():
 
 
 class Studio:
-    def __init__(self, root, native, preferences=None, offline=False, explicit=False):
+    def __init__(self, root, native, preferences=None, offline=False, explicit=False, *, support=None):
         self.native = native
         self.preferences = preferences
         self.pinned = offline
@@ -143,12 +147,23 @@ class Studio:
         self.rows = []
         self.sample = False
         self.regions = {}
+        self.folders = []
+        self.saved_preferences = preferences
+        self.session = Trips(root, support or root / ".app", support is not None)
+        if self.session.managed:
+            self.session.open(self)
+        else:
+            self.configure(root, preferences, explicit)
+
+    def configure(self, root, preferences, explicit):
         config = {}
         if preferences and preferences.is_file() and not explicit:
             try:
                 config = json.loads(preferences.read_text("utf8"))
                 requested = Path(config["root"])
-                if requested.is_absolute() and (requested / "atlas.sqlite3").is_file():
+                if self.session.temporary and requested != root:
+                    config = {}
+                elif requested.is_absolute() and (self.session.temporary or (requested / "atlas.sqlite3").is_file()):
                     root = requested
                 else:
                     config = {}
@@ -158,20 +173,22 @@ class Studio:
         self.allow_updates = config.get("updates") is True
         self.release = None
         self.saved_offline = config.get("offline", False)
-        self.offline = offline or self.saved_offline
+        self.offline = self.pinned or self.saved_offline
         self.enabled = config.get("enabled", False)
         self.home = root.resolve()
         self.activate(self.home)
 
     def activate(self, root):
         root = runtime.check_library(root)
-        with closing(library.connect(root)):
-            pass
+        if not self.session.temporary or root.exists():
+            with closing(library.connect(root)):
+                pass
         self.invalidate()
         self.root = root
         self.rows = []
         self.recent = []
         self.scan_id = None
+        self.session.attach(self)
         self.selected.clear()
         self.refresh()
 
@@ -198,6 +215,7 @@ class Studio:
             )
 
     def invalidate(self):
+        self.session.plan = None
         self.preview = None
         if self.temp:
             self.temp.cleanup()
@@ -207,6 +225,8 @@ class Studio:
         if self.job:
             self.job.control("cancel")
             self.job.worker.join()
+        if self.session.temporary and self.sources.get("recent") and not self.session.resume:
+            self.session.touch()
         self.invalidate()
 
     def busy(self):
@@ -219,11 +239,12 @@ class Studio:
         except (ValueError, OSError) as exc:
             grid, zones, error = 1, [], "Cannot read privacy settings. " + str(exc)
         return dict(
+            **self.session.info(self),
             welcome=self.welcome,
             recent=self.recent,
             version=__version__,
             updates=self.allow_updates,
-            root=str(self.root),
+            root="" if self.session.temporary else str(self.root),
             offline=self.offline,
             locked=self.pinned,
             grid=grid,
@@ -277,6 +298,47 @@ class Studio:
         with self.lock:
             if self.busy():
                 raise ValueError("Finish or cancel the current task first.")
+            if action == "cursor":
+                key = request.get("id")
+                if (self.session.temporary and not self.session.resume and not self.sample
+                        and self.sources.get("recent") and isinstance(key, int) and key != self.cursor):
+                    self.cursor = key
+                    saving.record(self.root / ".review-position", key)
+                    self.session.touch()
+                return {}
+            if action == "show-log":
+                if saving.log_path(self.session.store).is_file():
+                    self.native.reveal(self.session.store)
+                return {}
+            if action == "satellite-key":
+                if self.offline or not self.session.keyfile.is_file():
+                    raise ValueError("Satellite needs a saved key and an internet connection.")
+                return json.loads(self.session.keyfile.read_text("utf8"))
+            if action == "set-key":
+                self.session.set_key(request["key"])
+                return self.info()
+            if action == "continue":
+                self.session.resume = False
+                if self.sources.get("recent"):
+                    self.session.touch()
+                return self.info()
+            if action == "discard-trip":
+                if not self.session.temporary or request.get("confirmed") is not True:
+                    raise ValueError("Confirm before clearing your review.")
+                self.invalidate()
+                self.session.clear()
+                self.session.open(self)
+                return self.info()
+            if action == "dropped":
+                return self.handles("folder", self.native.dropped())
+            if action == "save-plan":
+                return self.session.review(self, request)
+            if self.session.temporary and action in ("ai", "index", "library"):
+                raise ValueError("Turn on Remember my trips across sessions in Settings first.")
+            if action in ("share-privacy", "settings", "update-consent") and self.session.temporary:
+                # A settings-only visit need not create an empty photo database.
+                if action != "settings" or request.get("remember") is not True:
+                    self.session.touch()
             if action == "library":
                 (path,) = self.paths("library", [request["key"]])
                 runtime.check_library(path)
@@ -302,11 +364,15 @@ class Studio:
                 self.invalidate()
                 return self.info()
             if action == "settings":
+                memory = request.get("remember", not self.session.temporary)
+                if memory != (not self.session.temporary):
+                    self.session.switch(self, memory)
+                    return self.info()
                 if privacy(self.root) != (request["grid"], request["zones"]):
                     save_privacy(self.root, request["grid"], request["zones"])
                 self.welcome = False
                 self.offline = self.pinned or bool(request["offline"])
-                self.enabled = bool(request["enabled"])
+                self.enabled = not self.session.temporary and bool(request["enabled"])
                 if self.offline:
                     self.release = None
                 self.invalidate()
@@ -331,6 +397,8 @@ class Studio:
                 grid, zones = publisher.settings(path)
                 return dict(grid=grid, zones=zones)
             names = {
+                "save-files": "Saving files",
+                "undo-save": "Undoing saved changes",
                 "discover": "Finding photos",
                 "import": "Import",
                 "analyze": "Analysis",
@@ -348,8 +416,8 @@ class Studio:
                 "check-update": "Updates",
                 "download-update": "Update download",
                 "select-public": "Saving your picks",
-                "preview": "Public preview",
-                "export": "Export",
+                "preview": "Website preview",
+                "export": "Website folder",
             }
             if action not in names:
                 raise ValueError("Unknown desktop action.")
@@ -371,6 +439,15 @@ class Studio:
 
     def work(self, action, req):
         root = self.root
+        if self.session.temporary and action in (
+            "discover", "import", "demo", "download", "pack", "preview", "analyze", "edit", "tracks",
+            "select-public", "xmp",
+        ):
+            self.session.touch()
+        if action == "save-files":
+            return self.session.finish(self, req)
+        if action == "undo-save":
+            return self.session.undo(self, req)
         if action == "check-update":
             self.release = updates.check()
             return self.release.summary() if self.release else {}
@@ -387,7 +464,13 @@ class Studio:
         if action == "discover":
             self.rows = []
             self.scan_id = None
-            rows, summary = trips.discover(root, self.paths("folder", req["keys"]))
+            self.folders = self.paths("folder", req["keys"])
+            if self.session.temporary and self.sources.get("recent"):
+                raise ValueError("Finish the current trip or clear this review before starting another.")
+            if any(root.is_relative_to(folder) or self.session.store.is_relative_to(folder)
+                   for folder in self.folders):
+                raise ValueError("Select only the trip folder, outside Photo Atlas data.")
+            rows, summary = trips.discover(root, self.folders)
             self.rows = rows
             self.scan_id = uuid4().hex
             return dict(summary, scan=self.scan_id, photosAccess=photos_access())
@@ -398,6 +481,7 @@ class Studio:
             rows = self.rows if scan else []
             if not rows and not req.get("apple"):
                 raise ValueError("Choose a folder or Apple Photos.")
+            sources = self.session.selection(self, rows, bool(req.get("copy")))
             report = trips.ingest(
                 root,
                 rows,
@@ -408,6 +492,7 @@ class Studio:
                 copy=bool(req.get("copy")),
             )
             self.recent = library.check_import(root, [g["name"] for g in req["groups"]])
+            self.session.commit_import(self, sources)
             self.welcome = False
             self.remember()
             return report
@@ -433,9 +518,15 @@ class Studio:
         if action == "analyze":
             return library.analyze(root)
         if action == "xmp":
+            if self.session.temporary:
+                (dest,) = self.paths("destination", [req["key"]])
+                return library.write_sidecars(root, dest)
             return library.write_sidecars(root)
         if action == "check":
-            return check(self.home)
+            result = check(self.home)
+            if self.session.temporary:
+                result = dict(lines=result["lines"][:2] + result["lines"][-1:], fix=False)
+            return result
         if action == "ai":
             if not model.available():
                 install_ai(req.get("cuda", False))
@@ -503,7 +594,7 @@ class Studio:
         if action == "export":
             (dest,) = self.paths("destination", [req["key"]])
             if not self.preview or req["token"] != self.preview["token"]:
-                raise ValueError("Refresh the public preview before exporting.")
+                raise ValueError("Refresh the website preview before saving.")
             target = dest / "photo-atlas"
             report = publisher.export(
                 root, target, routes=self.preview["routes"], expected=self.preview["stamp"]
@@ -524,7 +615,7 @@ class Studio:
         data = json.loads((stage / "photos.json").read_text("utf8"))
         warnings = []
         if not zones:
-            warnings.append("No privacy zones. Check your home and other private places.")
+            warnings.append("No privacy zones. Your home is not hidden.")
         size = sum(f.stat().st_size for f in stage.rglob("*") if f.is_file())
         if size >= publisher.MAX_TOTAL * 0.85:
             warnings.append("Close to the 300 MB limit. Consider fewer photos.")

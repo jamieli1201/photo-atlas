@@ -51,7 +51,7 @@ begin
   if FileExists(ExpandConstant('{app}\atlas.sqlite3')) or
      FileExists(ExpandConstant('{app}\v{#Version}\atlas.sqlite3')) then
   begin
-    Result := 'Photo Atlas found a private library in the installation folder. Choose a separate location.';
+    Result := 'Photo Atlas found saved trip data in the installation folder. Choose a separate location.';
     exit;
   end;
   if not HasWebView() then

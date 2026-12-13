@@ -1,27 +1,29 @@
-# Photo Atlas · 8.1.0
+# Photo Atlas · 8.2.0
 
-I map photos, recover missing locations and publish selected shots. Originals stay untouched.
+I use phone photos and GPS tracks to locate camera shots, check uncertain pins and save the results.
 
 ## Install
 
-I download the installer from [Releases](https://github.com/jamieli1201/photo-atlas/releases/latest). Python comes with it. I only open unsigned downloads I trust. I stop if a checksum differs or the system reports malware.
+I get the installer from [Releases](https://github.com/jamieli1201/photo-atlas/releases/latest). It includes Python and ExifTool. I check the SHA-256 and only open trusted downloads.
 
-- **Mac · Apple Silicon** — I open the DMG. I drag the green mountain icon into Applications, eject the disk, then right-click the installed app → **Open** → **Open**. If the warning only offers Cancel or Move to Trash, I cancel. In System Settings → Privacy & Security, I scroll to the blocked app’s name, choose **Open Anyway**, authenticate and confirm.
-- **Windows · x64** — I open the EXE. If SmartScreen shows “Windows protected your PC,” I click **More info**. The expanded panel shows the filename, unknown publisher and **Run anyway**. I finish setup and launch from Start.
-
-## SETUP
-
-I can start with **Try a sample trip** or **Add your first trip**. New desktop libraries use `~/Pictures/Photo Atlas`. Existing libraries stay put. AI, offline maps and update checks start off.
-
-In Settings I can change libraries, download maps or install AI. Online maps reveal the area in view. **Offline only** disables online maps and updates. **System check** offers release notes and SHA-256 verification. I install updates myself.
+- **Apple Silicon** — I open the DMG, drag Photo Atlas into Applications and right-click → Open. If blocked, I look for Photo Atlas under System Settings → Privacy & Security → Open Anyway.
+- **Windows x64** — I open the installer. If SmartScreen says “Windows protected your PC,” More info reveals the filename and Run anyway. I stop if Windows reports malware.
 
 ## My workflow
 
-1. **Add photos**. I pick camera and phone folders together, check dates and click Import. On Mac I can include Apple Photos. iCloud downloads need internet. I keep referenced drives connected.
-2. **Check**. Clear clock matches apply automatically. I can use **See why** or **Undo**. If unsure, I match two shots from the same moment. I confirm pins with Enter, move with M or skip with S. **More options** holds tracks, ratings and manual corrections.
-3. **Share**. I pick photos or favorites (four or five stars), set a home circle, preview and export. I replace the entire public folder. Zones exclude unlocated photos too. Rounded pins, dates and scenery can still reveal places. Nothing uploads automatically.
+1. **Add photos** — I drop one trip folder or choose several together. I check the dates and click Import. Apple Photos can supply reference shots on Mac.
+2. **Check** — I verify the clock correction and pins. Enter confirms, M moves, S skips. The circle shows estimated uncertainty. A detour can exceed it.
+3. **Save** — I start with a copy. Each selected folder gets a sibling ending in “(with locations)”. Editing originals needs confirmation. I keep backups and enough free space for staging. Metadata can change file size. Files without pins stay unchanged.
 
-## Optional source setup
+I use Settings → Undo last save before saving another batch. It needs unchanged originals for copies. For in-place edits, Atlas retains one local backup and a change log. Later edits block Undo.
+
+The temporary review clears after file saving or on launch after 30 inactive days. I enable **Remember my trips across sessions** for history, AI and search. I can reopen previous trips there.
+
+I create my website folder first if I want both outputs. I check my home circle and rounded pins. Scenery can reveal places. Nothing uploads automatically.
+
+Online maps share viewed areas. External map links share exact pins. I can save or clear my MapTiler key under Settings → Maps. Satellite needs internet. Offline only disables online maps and updates.
+
+## SETUP from source
 
 Mac
 
@@ -29,8 +31,8 @@ Mac
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[desktop]"
-# Optional
 brew install exiftool
+# Optional AI
 python -m pip install -e ".[ai]"
 ```
 
@@ -40,8 +42,8 @@ Windows PowerShell
 py -3.12 -m venv .venv
 $env:Path = "$PWD\.venv\Scripts;" + $env:Path
 python -m pip install -e ".[desktop]"
-# Optional. Use cpu instead of cu126 without NVIDIA.
 winget install --id OliverBetz.ExifTool -e
+# Optional NVIDIA AI. Use cpu instead of cu126 without CUDA.
 python -m pip install torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cu126
 python -m pip install -e ".[ai]"
 ```
@@ -67,4 +69,4 @@ photo-atlas xmp
 photo-atlas export exports/photo-atlas
 ```
 
-I use `--library PATH` before CLI commands to select my desktop library. Other commands default to `~/.photo-atlas`. MapLibre GL JS 6.17.0 ships locally under BSD-3-Clause.
+CLI data defaults to `~/.photo-atlas`. I use `--library PATH` for remembered trips. MapLibre GL JS 6.17.0 ships under BSD-3-Clause.

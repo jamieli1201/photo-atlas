@@ -1,5 +1,5 @@
 """Claude review fixture: a natural Yosemite day (6 stops, Sony clock +3h 0m 42s, shots spread across each stop,
-no near-simultaneous phone/camera pairs). Usage: python tests/fixtures/natural_trip.py OUT_DIR [SEED]. Seeds 7, 11, 23 all fail in 8.1.0 part 1."""
+no near-simultaneous phone/camera pairs). Usage: python tests/fixtures/natural_trip.py OUT_DIR [SEED]. Regression seeds: 7, 11, 23."""
 import csv, math, random, sys
 from datetime import datetime, timedelta
 from pathlib import Path

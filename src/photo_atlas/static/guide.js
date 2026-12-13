@@ -3,13 +3,15 @@
 // Keep the desktop guide on top of the same catalog and review operations as the CLI.
 let reviewTrips = null, checkIds = null, picks, shareRows;
 const checking = () => Boolean(desktop && el("scope").value === "review");
-const stageNames = ["Add photos", "Check", "Share"];
-const stepButtons = ["new-trip", "queue-open", "publish-open"];
+const stageNames = ["Add photos", "Check", "Save"];
+const stepButtons = ["new-trip", "queue-open", "save-open"];
 
 function plainWords(text) {
   return String(text ?? "").replace(/PMTiles/gi,"offline map").replace(/embedding photos/gi,"Reading photos")
     .replace(/embeddings?/gi,"photo matches").replace(/OpenCLIP/g,"photo search")
     .replace(/anchors?/gi,"reference photos").replace(/segments?/gi,"route sections")
+    .replace(/\bpublic\b/gi,"website").replace(/\bprivate\b/gi,"local").replace(/\blibrary\b/gi,"trip")
+    .replace(/\bexported\b/gi,"saved for your website").replace(/\bexporting\b/gi,"saving").replace(/\bexport\b/gi,"website folder")
     .replace(/offset/gi,"time difference").replace(/No clock approval/g,"Check the camera clock first");
 }
 
@@ -32,7 +34,7 @@ function stage(number) {
 
 function panelSteps(id) {
   const number = id === "wizard" ? 1 : id === "clocks" ? 2 :
-    ["share-picks", "share-home", "publication"].includes(id) ? 3 : 0;
+    ["finish", "confirm-files", "share-picks", "share-home", "publication"].includes(id) ? 3 : 0;
   const bar = el("panel-steps");
   bar.hidden = !number;
   bar.replaceChildren();
@@ -112,10 +114,14 @@ function showCheckPhoto(item) {
   el("right-pin").disabled = !hasPin;
   el("right-pin").title = hasPin ? "Confirm this location" : "Move the pin first or skip this photo";
   el("pin-actions").hidden = !item;
-  el("purpose").textContent = !item ? "You can share your picks or return to your trips." :
+  el("purpose").textContent = !item ? "Choose Save to write locations or return to your photos." :
     hasPin ? "Check the pin against this photo, move it or skip ahead." :
     "No location yet. Move the pin to where you took this photo or skip it.";
-  if (hasPin) focusMap(item);
+  if (hasPin) focusEstimate(item);
+  if (item && !desktop.remember && !desktop.demo && desktop.cursor !== item.id) {
+    desktop.cursor = item.id;
+    command("cursor",{id:item.id}).catch(()=>{});
+  }
 }
 
 function refreshGuide(review) {
@@ -141,8 +147,12 @@ function beginCheck(recent=false) {
   advanced(false);
   gridMode(false);
   reviewTrips = recent && desktop.recent.length ? new Set(desktop.recent) : null;
+  const cursor = desktop.cursor;
+  if (recent && desktop.queue.length) checkIds = new Set(desktop.queue);
   el("scope").value = "review";
   applyFilters();
+  const prior = recent ? strip.findIndex(p=>p.id===cursor) : -1;
+  if (prior > 0) choose(prior);
   if (recent) {
     const uncertain = groups.find(g => (!reviewTrips || reviewTrips.has(g.trip)) &&
       g.approved === null && !g.declined && (!g.clear || g.proposal === null) &&
@@ -199,7 +209,7 @@ function pickCount() {
   el("selection-count").textContent = picks.size + " selected for the website" +
     (other ? " · " + other + " from other trips" : "") + ". Favorites have four or five stars.";
   el("next-share").disabled = !picks.size;
-  el("next-share").textContent = desktop.zones.length ? "Preview public map" : "Continue to privacy";
+  el("next-share").textContent = desktop.zones.length ? "Preview website map" : "Continue to privacy";
   el("clear-picks").disabled = !picks.size;
 }
 
@@ -244,7 +254,7 @@ function choosePublic(restart=false) {
 }
 
 function homeCircle() {
-  showPanel("share-home","Keep your home private");
+  showPanel("share-home","Hide your home on the website");
   el("home-fields").append(el("privacy"));
   el("privacy").hidden = false;
   el("zone-lat").value = el("zone-lon").value = "";

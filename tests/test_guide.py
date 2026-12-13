@@ -142,8 +142,8 @@ def test_first_use_sample_to_export_in_ten_clicks(app, tmp_path):
             assert not any(p["public"] for p in state["items"])
             page.set_viewport_size(dict(width=390, height=844))
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-            click("#publish-open")
-            expect(q("#panel-steps [aria-current=step]")).to_contain_text("Share")
+            click("#sample-website")
+            expect(q("#panel-steps [aria-current=step]")).to_contain_text("Save")
             expect(q("#next-share")).to_be_disabled()
             click("#favorites")
             expect(q("#pick-grid [aria-pressed=true]")).to_have_count(3)
@@ -155,7 +155,7 @@ def test_first_use_sample_to_export_in_ten_clicks(app, tmp_path):
             expect(q("#include-routes")).not_to_be_checked()
             draft = json.loads((Path(app.temp.name) / "photos.json").read_text("utf8"))
             click("#write-export")
-            expect(q("#notice")).to_contain_text("3 exported", timeout=45000)
+            expect(q("#notice")).to_contain_text("3 saved for your website", timeout=45000)
             out = tmp_path / "photo-atlas"
             assert app.native.opened == [out]
             exported = json.loads((out / "photos.json").read_text("utf8"))

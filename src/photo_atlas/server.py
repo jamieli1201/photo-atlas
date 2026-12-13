@@ -2,6 +2,7 @@
 import json
 import re
 import secrets
+import sys
 import sqlite3
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _HTTPServer
@@ -29,9 +30,10 @@ def map_assets() -> Path | None:
     return folder if all((folder / name).is_file() for name in MAP_FILES) else None
 
 
-def resource(root: Path, assets: Path | None, name: str, demo: bool, *, maps=(), offline=False):
+def resource(root: Path, assets: Path | None, name: str, demo: bool, *, maps=(), offline=False, blank=False):
     if name == "catalog":
-        data = {**library.review(root), "reader": metadata.preferred_reader(),
+        state = dict(items=[], groups=[], revision="", lines=[], stops=[], tracks=[]) if blank else library.review(root)
+        data = {**state, "mac": sys.platform == "darwin", "reader": metadata.preferred_reader(),
                 "map": assets is not None, "packs": maps, "offline": offline, "demo": demo, "ai": model.available()}
         return "application/json", json.dumps(data, allow_nan=False).encode()
     if name == "offline/pmtiles.mjs":
@@ -45,7 +47,7 @@ def resource(root: Path, assets: Path | None, name: str, demo: bool, *, maps=(),
         return "application/x-protobuf", file.read_bytes() if file.is_file() else b""
     if name == "viewer.js":
         # One ordered script. A reload cannot leave a partial set of globals.
-        parts = ("map.js", "ai.js", "explorer.js", "offline.js", "app.js", "desktop.js", "guide.js")
+        parts = ("map.js", "ai.js", "explorer.js", "offline.js", "app.js", "desktop.js", "guide.js", "save.js", "satellite.js")
         return "text/javascript; charset=utf-8", b"\n;\n".join((ASSETS / p).read_bytes() for p in parts)
     if name in LOCAL:
         mime = LOCAL[name]
@@ -109,8 +111,11 @@ def make_server(root: Path, demo=False, port=0, *, offline=False, studio=None):
             if service and path == prefix + "ai":
                 self.respond(200, "application/json", json.dumps(service.status()).encode())
                 return
+            blank = studio and (studio.session.resume or not (current / "atlas.sqlite3").is_file())
+            if blank and (relative.startswith(("thumb/", "large/"))):
+                return self.send_error(404)
             entry = resource(current, assets, relative or "index.html", studio.sample if studio else demo,
-                             maps=list(available.values()), offline=studio.offline if studio else offline)
+                             maps=list(available.values()), offline=studio.offline if studio else offline, blank=blank)
             if studio and relative == "catalog":
                 data = json.loads(entry[1])
                 data.update(desktop=studio.info(), ai=service is not None)
@@ -154,9 +159,10 @@ def make_server(root: Path, demo=False, port=0, *, offline=False, studio=None):
                         result = service.request(action)
                     elif studio:
                         with studio.lock:
-                            if studio.busy() or studio.root != current:
+                            if studio.busy() or studio.root != current or not (current / "atlas.sqlite3").is_file():
                                 raise ValueError("Wait for the current task to finish before saving changes.")
                             result = library.review(current, action)
+                            studio.session.touch()
                             studio.invalidate()
                     else:
                         result = library.review(root, action)
@@ -177,6 +183,8 @@ def make_server(root: Path, demo=False, port=0, *, offline=False, studio=None):
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Content-Type-Options", "nosniff")
             connections = ("" if studio.offline else " https://tiles.openfreemap.org") if studio else online
+            if studio and not studio.offline and studio.session.keyfile.is_file():
+                connections += " https://api.maptiler.com"
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
                              "style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; "

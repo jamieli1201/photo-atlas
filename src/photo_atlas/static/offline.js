@@ -154,4 +154,5 @@ async function setupMaps(api, data) {
   choice.onchange = change;
   el("basemap-label").hidden = false;
   await change();
+  satelliteControl(map,el("map-shell"));
 }
