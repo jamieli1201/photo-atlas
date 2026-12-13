@@ -144,7 +144,13 @@ function schedulePins() {
     queued = false;
     const layer = el("pins");
     drawPaths(layer.clientWidth, layer.clientHeight);
-    const pins = clusters(places, layer.clientWidth, layer.clientHeight);
+    const review = document.body.classList.contains("checking");
+    let shown = review ? (strip[selected] && located(strip[selected]) ? [strip[selected]] : []) : places;
+    if (review && strip[selected] && !el("position").hidden) {
+      const lat = el("latitude").valueAsNumber, lon = el("longitude").valueAsNumber;
+      if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) shown = [{...strip[selected],lat,lon}];
+    }
+    const pins = clusters(shown, layer.clientWidth, layer.clientHeight);
     const focus = layer.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     layer.replaceChildren();
     for (const pin of pins) {
@@ -155,14 +161,14 @@ function schedulePins() {
       button.textContent = pin.photos.length;
       button.setAttribute("aria-label", "Show " + pin.photos.length + " at " +
         pin.photos[0].lat.toFixed(4) + ", " + pin.photos[0].lon.toFixed(4));
-      if (pin.photos.includes(strip[selected])) button.className = "active";
-      button.addEventListener("click", () => showStrip(pin.photos));
+      if (review || pin.photos.includes(strip[selected])) button.className = "active";
+      button.addEventListener("click", () => review ? focusMap(pin.photos[0]) : showStrip(pin.photos));
       layer.append(button);
       if (button.dataset.id === focus) button.focus({preventScroll: true});
     }
     const note = el("map-note");
-    note.hidden = !!places.length && !offline;
-    note.textContent = places.length ? "Coordinate view · Basemap unavailable" : "No GPS in this selection";
+    note.hidden = !!shown.length && !offline;
+    note.textContent = shown.length ? "Coordinate view · Basemap unavailable" : "No GPS in this selection";
   });
 }
 

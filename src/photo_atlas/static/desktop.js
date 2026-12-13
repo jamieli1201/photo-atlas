@@ -15,6 +15,7 @@ function make(tag, text, action) {
   return element;
 }
 function notify(message) {
+  message = plainWords(message);
   if (panel.open) el("panel-error").textContent = message;
   else {
     el("notice").hidden = false;
@@ -45,7 +46,7 @@ async function follow(id, title) {
     if (state.total) bar.value = state.done;
     else bar.removeAttribute("value");
     const frozen = ["paused","pausing"].includes(state.status);
-    const phase = state.phase.replace("Embedding photos","Reading photos").replace("OpenCLIP","photo search");
+    const phase = plainWords(state.phase);
     el("task-label").textContent = title + " · " + phase + (state.total ?
       " · " + state.done.toLocaleString() + " / " + state.total.toLocaleString() : "") +
       (state.status === "running" ? "" : " · " + state.status);
@@ -65,7 +66,7 @@ async function job(name, args = {}, background = false, existing = null) {
     const {id, title} = existing || await command(name, args);
     if (background) panel.close();
     const value = await follow(id, title);
-    if (typeof value === "string") {
+    if (typeof value === "string" && !["demo","import","select-public"].includes(name)) {
       if (name === "download-update" && panel.open && currentTab === "health") {
         el("update-result").textContent = value;
         el("update-result").scrollIntoView({block:"center"});
@@ -86,7 +87,9 @@ function showPanel(id, title) {
   el("panel-error").textContent = "";
   el("panel-title").textContent = title;
   for (const child of el("panel-body").children) child.hidden = child.id !== id;
+  if (id !== "share-home") restorePrivacy();
   panel.dataset.screen = id;
+  panelSteps(id);
   panel.append(el("task"));
   if (!panel.open) panel.showModal();
   panel.scrollTop = 0;
@@ -137,7 +140,7 @@ function tripsList() {
 }
 function refreshDesktop() {
   const scope = el("scope").value, review = scope === "review";
-  const active = review ? "queue-open" : scope === "public" ? "public-open" :
+  const active = scope === "public" ? "public-open" :
     ranking || deskQuery ? "search-open" : "all-trips";
   for (const b of document.querySelectorAll("#sidebar nav button")) {
     if (b.id === active) b.setAttribute("aria-current","page");
@@ -147,9 +150,11 @@ function refreshDesktop() {
     active === "search-open" ? "Search results" : el("trip").value ? el("trip").selectedOptions[0].text : "Trips";
   el("pending").textContent = items.filter(p => p.confidence !== "Verified").length;
   el("marked").textContent = items.filter(p => p.public).length;
-  el("totals").textContent = strip.length + " items · " + strip.filter(located).length + " mapped" +
+  el("totals").textContent = strip.length + (strip.length === 1 ? " item · " : " items · ") +
+    strip.filter(located).length + " mapped" +
     (desktop.demo ? " · Sample library" : "");
-  el("queue-tip").hidden = !review || !strip.length;
+  el("queue-tip").hidden = !review;
+  refreshGuide(review);
   el("nothing").hidden = !!strip.length;
   el("nothing").textContent = review ? "No more photos to review in this selection." :
     scope === "public" ? "Choose Mark public on a photo to include it here." : "No matches. Reset the filters or change your search.";
@@ -201,6 +206,8 @@ function browse(delta) {
   if (el("light").open) openLight();
 }
 function deskKeys(event) {
+  if (event.key === "Enter" && event.target.matches("button") && event.target.id !== "queue-open" &&
+      event.target.id !== "check-more" && !event.target.closest("#pin-actions")) return;
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey ||
       event.target.matches("input, select, textarea") || document.querySelector("dialog[open]:not(#light)")) return;
   const key = event.key.toLowerCase();
@@ -209,8 +216,8 @@ function deskKeys(event) {
     if (key === "+" || key === "=" || key === "-") magnify(zoom * (key === "-" ? .67 : 1.5));
     else return;
   } else if (el("scope").value === "review" && strip.length && !saving && el("position").hidden) {
-    if (key === "enter") el(el("confirm").hidden ? "edit" : "confirm").click();
-    else if (key === "m") el("edit").click();
+    if (key === "enter") el(el("confirm").hidden ? "move-pin" : "right-pin").click();
+    else if (key === "m") el("move-pin").click();
     else if (key === "s") el("skip").click();
     else return;
   } else return;
@@ -309,6 +316,7 @@ async function inset(container, draft) {
       if (!located(p)) return;
       const pin = make("button",String(i+1),()=>selectPublic(i));
       pin.className = "draft-pin";
+      pin.title = "Show public photo " + (i+1);
       new api.Marker({element:pin}).setLngLat([p.lon,p.lat]).addTo(v);
     });
     if (!pack && !desktop.offline && !el("local-only").checked) {
@@ -323,9 +331,7 @@ async function inset(container, draft) {
   }
 }
 function preferences(tab = "storage") {
-  showPanel("preferences", desktop.welcome ? "Welcome to Photo Atlas" : "Settings");
-  el("setup-intro").hidden = el("next-setup").hidden = !desktop.welcome;
-  el("done-panel").hidden = desktop.welcome;
+  showPanel("preferences", "Settings");
   el("current-path").textContent = desktop.root;
   el("local-only").checked = desktop.offline;
   el("local-only").disabled = desktop.locked;
@@ -341,8 +347,7 @@ function preferences(tab = "storage") {
   zones = desktop.zones.slice();
   el("pack-list").textContent = desktop.maps.map(p=>p.name + " · " + (p.size/1e6).toFixed(1) + " MB").join(" / ") || "No packs yet. Coordinates work without a map.";
   for (const id of ["zone-lat","zone-lon"]) el(id).value = "";
-  for (const id of ["demo-start","demo-signs","xmp","xmp-note"]) el(id).hidden = desktop.welcome;
-  el("save-settings").textContent = desktop.welcome ? "Open library" : "Save settings";
+  el("xmp").disabled = !items.length;
   tabTo(tab);
 }
 function tabTo(tab) {
@@ -352,7 +357,6 @@ function tabTo(tab) {
     el(button.dataset.tab).hidden = !selected;
     button.setAttribute("aria-pressed",String(selected));
   }
-  el("next-setup").hidden = !desktop.welcome || tab === "health";
   if (tab === "privacy") {
     paintZones();
     inset("zone-map");
@@ -416,7 +420,6 @@ function bindSettings() {
   bindUpdates();
   handle("settings-open", () => preferences());
   document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => tabTo(b.dataset.tab));
-  handle("next-setup", () => tabTo({storage:"privacy",privacy:"extras",extras:"health"}[currentTab]));
   handle("pick-library", async () => {
     const [path] = await pick("library");
     if (path) {
@@ -455,7 +458,7 @@ function bindSettings() {
   for (const id of ["zone-lat","zone-lon","zone-size"]) el(id).oninput = paintZones;
   handle("check",async () => {
     const result = await job("check");
-    el("check-report").textContent = result.lines.join("\n");
+    el("check-report").textContent = result.lines.map(plainWords).join("\n");
     el("fix").hidden = !result.fix;
   });
   handle("fix", () => tabTo("extras"));
@@ -495,14 +498,23 @@ function bindSettings() {
     if (files.length) { await job("pack",{keys:files.map(f=>f.key)}); await packReady(); }
   });
   for (const key of ["demo-start","demo-signs","first-demo"]) handle(key, async () => {
-    reopen(await job("demo",{signs:key === "demo-signs"},true));
+    importFinished(await job("demo",{signs:key === "demo-signs"},true));
   });
   handle("end-demo",async () => {await command("home");reopen();});
 }
 
 function suggestedRows() {
   el("proposals").replaceChildren();
+  el("pick-folder").textContent = sources.length ? "Choose more folders" : "Choose folders";
   const dates = scan.dates;
+  if (sources.length) {
+    const n = scan.groups.length;
+    el("discovered").textContent = dates.length+" found · "+scan.unchanged+" previously imported · "+n+" suggested trip"+(n===1?"":"s");
+    if (desktop.mac && !el("apple").dataset.chosen) {
+      el("apple").checked = Boolean(scan.photosAccess && el("apple-from").value && n === 1);
+      el("apple-options").hidden = !el("apple").checked;
+    }
+  }
   scan.groups.forEach((group,i) => {
     const end = scan.groups[i+1]?.start ?? dates.length;
     const day = index => (dates[index] || "Undated").replace("T"," ");
@@ -533,20 +545,32 @@ function suggestedRows() {
 }
 async function scanFolders() {
   scan = null;
-  el("sources").replaceChildren(...sources.map((s,i) => make("button",s.name + "  ×",async () => {
-    if (task) throw new Error("Wait for scanning to finish.");
-    sources.splice(i,1);
-    await scanFolders();
-  })));
+  el("sources").replaceChildren(...sources.map((s,i) => {
+    const button = make("button",s.name.split(/[\\/]/).filter(Boolean).at(-1) + "  ×",async () => {
+      if (task) throw new Error("Wait for scanning to finish.");
+      sources.splice(i,1);
+      await scanFolders();
+    });
+    button.title = "Remove folder · " + s.name;
+    button.setAttribute("aria-label", button.title);
+    return button;
+  }));
   el("proposals").replaceChildren();
   el("discovered").textContent = "";
   if (sources.length) {
     scan = await job("discover",{keys:sources.map(s=>s.key)});
     const stamped = scan.dates.filter(Boolean);
-    el("discovered").textContent = scan.dates.length+" found · "+scan.unchanged+" previously imported · "+scan.groups.length+" suggested trips";
     el("apple-from").value = stamped[0]?.slice(0,10) || "";
     el("apple-to").value = stamped.at(-1)?.slice(0,10) || "";
-  } else scan = {dates:[],groups:[{start:0,name:""}]};
+    el("apple-options").hidden = !el("apple").checked;
+    el("apple-summary").textContent = stamped.length ? el("apple-from").value + " – " + el("apple-to").value : "";
+  } else {
+    scan = {dates:[],groups:[{start:0,name:""}]};
+    el("apple-summary").textContent = "";
+    el("apple-from").value = el("apple-to").value = "";
+    el("apple").checked = false;
+    el("apple-options").hidden = true;
+  }
   suggestedRows();
 }
 async function addSources(paths, card=false) {
@@ -559,7 +583,6 @@ async function addSources(paths, card=false) {
 async function detectCards() {
   const devices = await command("cards");
   el("devices").replaceChildren(...devices.map(p=>make("button","Import card · "+p.name,()=>addSources([p],true))));
-  if (!devices.length) el("devices").textContent = "No mounted camera cards detected.";
 }
 function manage() {
   showPanel("management","Manage trips");
@@ -583,18 +606,28 @@ function bindImport() {
     if (desktop.demo) throw new Error("Return to your library before importing.");
     if (task) throw new Error("Wait for the current task to finish.");
     sources = [];
-    showPanel("wizard","New trip");
+    showPanel("wizard","Add photos");
+    delete el("apple").dataset.chosen;
+    el("import-more").open = false;
     el("apple-box").hidden = !desktop.mac;
     el("apple-options").hidden = true;
     for (const id of ["apple","refresh-source","copy-source"]) el(id).checked = false;
     for (const id of ["apple-from","apple-to","album"]) el(id).value = "";
     await scanFolders();
     await detectCards();
+    if (panel.open && panel.dataset.screen === "wizard") {
+      const folders = await pick("folder");
+      if (folders.length) await addSources(folders);
+      else el("pick-folder").textContent = "Choose folders";
+    }
   });
   handle("first-trip",()=>el("new-trip").click());
   handle("detect",detectCards);
   handle("pick-folder",async () => addSources(await pick("folder")));
-  el("apple").onchange = () => { el("apple-options").hidden = !el("apple").checked; };
+  el("apple").onchange = () => {
+    el("apple").dataset.chosen = "yes";
+    el("apple-options").hidden = !el("apple").checked;
+  };
   handle("albums",async () => {
     const names = await job("albums");
     el("album").replaceChildren(new Option("Use dates",""),...names.map(n=>new Option(n,n)));
@@ -607,7 +640,7 @@ function bindImport() {
     if (apple && !apple.album && (!apple.start || !apple.end || apple.end<apple.start)) throw new Error("Check both dates or choose an album.");
     const result = await job("import",{scan:scan.scan,groups:scan.groups,apple,refresh:el("refresh-source").checked,
                                      copy:el("copy-source").checked},true);
-    reopen(result);
+    importFinished(result);
   });
   handle("organize",manage);
   for (const operation of ["rename","split","merge"]) handle(operation,async () => {
@@ -643,7 +676,7 @@ async function showDraft() {
     const draft = await job("preview",{routes:el("include-routes").checked});
     if (!panel.open || panel.dataset.screen !== "publication") return;
     previewDraft = draft;
-    el("public-report").textContent = draft.report + " · " + (draft.routes?.length || 0) + " route sections";
+    el("public-report").textContent = draft.report.replace("exported","ready to export") + " · " + (draft.routes?.length || 0) + " route sections";
     el("risks").textContent = draft.warnings.join("\n");
     el("public-grid").replaceChildren(...draft.photos.map((p,i) => {
       const b = make("button","", () => selectPublic(i));
@@ -660,12 +693,7 @@ async function showDraft() {
   } finally { el("include-routes").disabled = false; }
 }
 function bindPublish() {
-  handle("publish-open", async () => {
-    if (task) throw new Error("Wait for the current task to finish.");
-    showPanel("publication","Publish");
-    el("include-routes").checked = false;
-    await showDraft();
-  });
+  bindSharing();
   handle("refresh-preview",showDraft);
   el("include-routes").onchange = guard(showDraft);
   handle("edit-zones",()=>preferences("privacy"));
@@ -682,6 +710,7 @@ function setupDesktop(data) {
   el("sidebar").hidden = el("studio-bar").hidden = el("desk-tools").hidden = false;
   el("empty").hidden = !!items.length;
   el("end-demo").hidden = !desktop.demo;
+  if (desktop.demo) el("totals").after(el("end-demo"));
   el("reading").textContent = "Reader · " + reader;
   el("organize").disabled = !items.length;
   el("new-trip").disabled = desktop.demo;
@@ -692,33 +721,42 @@ function setupDesktop(data) {
   el("search-box").append(el("ai-tools"));
   el("map-options").append(document.querySelector(".route-controls"),el("map-status"),el("track-info"));
   el("panel-body").append(el("clocks"),el("profiles"));
+  const manual = document.createElement("details");
+  manual.id = "manual-clock";
+  const fields = make("div","");
+  fields.className = "clock-form";
+  fields.append(el("delta").parentElement,el("approve"));
+  manual.append(make("summary","More options · Enter the camera time difference"),fields);
+  el("clock-picker").after(el("clock-note"),manual);
   el("detail").querySelector(".frame").append(el("zoom-open"));
-  document.querySelector(".filters").append(el("desk-tools"));
+  el("sidebar").insertBefore(el("desk-tools"), el("open-tools"));
   el("viewer").append(el("queue-tip"),el("nothing"),el("grid"));
   el("notice").lastElementChild.onclick = () => {el("notice").hidden = true;};
   const note = sessionStorage.getItem("notice");
   if (note) {notify(note); sessionStorage.removeItem("notice");}
   handle("done-panel",()=>panel.close());
-  panel.oncancel = e => { if (desktop.welcome) e.preventDefault(); };
+
   panel.onclose = () => {
+    el("clocks").open = false;
+    stage(items.length ? 2 : 1);
+    restorePrivacy();
     releaseMap();
     el("done-panel").hidden = false;
     el("studio-bar").append(el("task"));
     el("viewer").append(el("message"));
-    if (el("scope").value === "review") el("queue-open").focus();
+    if (checking()) el("queue-open").focus({preventScroll:true});
   };
   handle("pause-task",()=>command("control",{id:task.id,command:["paused","pausing"].includes(task.status)?"resume":"pause"}));
   handle("stop-task",()=>command("control",{id:task.id,command:"cancel"}));
   handle("analyze",async () => {await job("analyze",{},true);});
   handle("more-help",()=>el("help").click());
   handle("show-map",()=>gridMode(false));
-  handle("show-grid",()=>gridMode(true));
+  handle("show-grid",()=>{if (checking()) resetView(); gridMode(true);});
   handle("all-trips",resetView);
-  handle("clock-open",()=>{showPanel("clocks","Camera clocks");el("clocks").open=true;panel.append(el("message"));});
+  handle("clock-open",()=>openClock());
   handle("layers-open",()=>showPanel("map-options","Routes & maps"));
   handle("places-open",()=>{showPanel("profiles","Places & settings");el("profiles").open=true;});
   el("isolate").addEventListener("click",()=>{panel.close();gridMode(false);});
-  handle("queue-open",()=>{resetView();gridMode(false);el("scope").value="review";applyFilters();});
   handle("public-open",()=>{resetView();el("scope").value="public";applyFilters();gridMode(true);});
   handle("skip",()=>{if (strip.length) choose((selected+1)%strip.length);});
   handle("search-open",()=>{showPanel("search-box","Search");el("find").focus();});
@@ -736,11 +774,12 @@ function setupDesktop(data) {
   el("large").ondblclick = () => magnify(zoom === 1 ? 2 : 1);
   document.addEventListener("keydown",deskKeys);
   bindImport(); bindSettings(); bindPublish();
-  if (desktop.welcome) preferences();
+  bindGuide();
   if (desktop.configError) notify(desktop.configError);
   command("status").then(s=>{
     if (s.id && !["failed","finished","cancelled"].includes(s.status) && !task) {
-      job(s.name,{},false,{id:s.id,title:s.name}).then(()=>reopen("Task completed.")).catch(err=>notify(err.message));
+      job(s.name,{},false,{id:s.id,title:s.name}).then(result=>
+        ["import","demo"].includes(s.name) ? importFinished(result) : reopen("Task completed.")).catch(err=>notify(err.message));
     }
   }).catch(err=>notify(err.message));
 }

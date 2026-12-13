@@ -41,11 +41,30 @@ CREATE TABLE IF NOT EXISTS clocks (
     seconds INTEGER NOT NULL, origin INTEGER NOT NULL, slope REAL NOT NULL,
     PRIMARY KEY (trip, camera)
 );
+CREATE TABLE IF NOT EXISTS clock_decisions (
+    trip INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE, camera TEXT NOT NULL,
+    automatic INTEGER NOT NULL, PRIMARY KEY(trip,camera)
+);
 CREATE TABLE IF NOT EXISTS approximate_clocks (
     trip INTEGER NOT NULL, camera TEXT NOT NULL,
     PRIMARY KEY (trip, camera),
     FOREIGN KEY(trip, camera) REFERENCES clocks(trip, camera) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS clock_details (
+    trip INTEGER NOT NULL, camera TEXT NOT NULL, margin INTEGER NOT NULL,
+    phone INTEGER REFERENCES media(id), shot INTEGER REFERENCES media(id),
+    PRIMARY KEY (trip, camera),
+    FOREIGN KEY(trip, camera) REFERENCES clocks(trip, camera) ON DELETE CASCADE
+);
+CREATE TRIGGER IF NOT EXISTS clear_changed_pair AFTER UPDATE OF taken,camera,size,modified ON media
+WHEN old.taken IS NOT new.taken OR old.camera IS NOT new.camera
+    OR old.size != new.size OR old.modified != new.modified
+BEGIN DELETE FROM clocks WHERE (trip,camera) IN
+    (SELECT trip,camera FROM clock_details WHERE phone=old.id OR shot=old.id); END;
+CREATE TRIGGER IF NOT EXISTS clear_moved_pair AFTER UPDATE OF trip ON membership
+WHEN old.trip != new.trip
+BEGIN DELETE FROM clocks WHERE (trip,camera) IN
+    (SELECT trip,camera FROM clock_details WHERE phone=old.media_id OR shot=old.media_id); END;
 CREATE TABLE IF NOT EXISTS fixes (
     media_id INTEGER PRIMARY KEY REFERENCES media(id), lat REAL NOT NULL, lon REAL NOT NULL
 );
@@ -208,9 +227,58 @@ def analyze(root: Path) -> str:
         seconds = group["approved"] if group["approved"] is not None else group["proposal"]
         state = "approved" if group["approved"] is not None else "proposed"
         summary = "insufficient evidence" if seconds is None else f"{seconds:+d}s {state}"
-        lines.append(f'{group["label"]} / {group["camera"]}: {summary}, {group["matches"]} matches')
+        if group.get("selected_pair"):
+            source = "chosen photo pair"
+        else:
+            source = f'{group["matches"]} matching stops'
+            if group.get("method") == "sessions":
+                source += " (approximate time)"
+        lines.append(f'{group["label"]} / {group["camera"]}: {summary}, {source}')
     lines.append(f'{sum(i["confidence"] != "Verified" for i in report["items"])} need review')
     return "\n".join(lines)
+
+
+def check_import(root, names):
+    """Analyze one desktop import, applying only clear, previously undecided clocks."""
+    progress("Checking camera times and locations")
+    with closing(connect(root)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        keys = {"name:" + name.strip() for name in names}
+        trips = [i for i, key in db.execute("SELECT id,key FROM trips") if key in keys]
+        state = recovery.snapshot(db, PUBLIC_COLUMNS)
+        for group in state["groups"]:
+            key = group["trip"], group["camera"]
+            if (key[0] not in trips or group["approved"] is not None or group.get("declined")
+                    or group["proposal"] is None or not group.get("clear")
+                    or group.get("coarse") or group.get("visual_warning")):
+                continue
+            progress("Correcting camera times")
+            recovery.approve_clock(db, key, group, group["proposal"])
+            db.execute("INSERT OR REPLACE INTO clock_decisions VALUES (?,?,1)", key)
+        return trips
+
+
+def select_public(root, ids, revision):
+    """Replace the explicit picks atomically. Reuse the single-photo integrity check."""
+    if not isinstance(ids, list) or any(type(i) is not int for i in ids):
+        raise ValueError("Choose photos to share.")
+    with closing(connect(root)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        state = recovery.snapshot(db, PUBLIC_COLUMNS)
+        if state["revision"] != revision:
+            raise recovery.StaleReview("Your photos changed. Reload and check your picks.")
+        eligible = {p["id"] for p in state["items"] if p["kind"] == "photo" and p["has_preview"]}
+        new = set(ids)
+        if not new or not new <= eligible:
+            raise ValueError("Choose at least one available photo with a preview.")
+        old = {p["id"] for p in state["items"] if p["public"]}
+        db.executemany("DELETE FROM public_photos WHERE media_id=?", ((i,) for i in old - new))
+        added = sorted(new - old)
+        for index, key in enumerate(added):
+            progress("Checking selected originals", index, len(added))
+            recovery.mark_public(db, key)
+        progress()
+    return "Picks saved."
 
 
 def review(root: Path, action=None):

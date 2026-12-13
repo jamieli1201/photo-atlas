@@ -41,7 +41,7 @@ function showDetails(item) {
   el("public").hidden = item.kind !== "photo" || !item.has_preview;
   el("public").textContent = item.public ? "Public · Make private" : "Mark public";
   el("public").setAttribute("aria-pressed", String(item.public));
-  el("reason").textContent = item.reason.replace(/anchors?/gi, "reference photos");
+  el("reason").textContent = locationReason(item);
   el("confirm").hidden = !located(item) || item.confidence === "Verified";
   el("undo").hidden = !item.manual;
   el("edit").textContent = located(item) ? "Edit location" : "Set location";
@@ -90,7 +90,10 @@ function choose(index, center = true) {
   el("prev").disabled = index <= 0;
   el("next").disabled = index < 0 || index >= strip.length - 1;
   showDetails(item);
-  if (desktop) syncGrid(index);
+  if (desktop) {
+    syncGrid(index);
+    showCheckPhoto(item);
+  }
   if (center && item && located(item)) focusMap(item);
   schedulePins();
 }
@@ -136,7 +139,8 @@ function applyFilters() {
     if (scope === "gpx") return !!item.gpx;
     if (scope === "visual") return !!item.visual?.length;
     if (scope === "conflict") return !!item.conflict;
-    if (scope === "review") return item.confidence !== "Verified";
+    if (scope === "review") return item.confidence !== "Verified" &&
+      (!desktop || !reviewTrips || reviewTrips.has(item.trip));
     if (scope === "public") return item.public;
     if (scope === "gps") return located(item);
     if (scope === "missing") return !located(item);
@@ -148,6 +152,7 @@ function applyFilters() {
   el("fit").disabled = !places.length;
   showStrip();
   fitMap();
+  if (checking() && strip[selected] && located(strip[selected])) focusMap(strip[selected]);
 }
 
 function resetView() {
@@ -177,7 +182,7 @@ function loadReview(data) {
     ? items.length + " items · " + items.filter(item => item.public).length + " public · " + items.filter(located).length + " mapped · " +
       items.filter(item => item.confidence !== "Verified").length + " need review · Reader: " + reader
     : "No items yet. Run photo-atlas import with your folder path, then reload.";
-  el("clocks").hidden = !groups.length;
+  el("clocks").hidden = !groups.length || Boolean(desktop && panel.dataset.screen !== "clocks");
   el("clock-count").textContent = pending ? pending + " to review" : "Approved";
   el("group").replaceChildren();
   groups.forEach((group, index) => {
@@ -188,34 +193,142 @@ function loadReview(data) {
   showClock();
 }
 
+function showClockPair(group) {
+  const picker = el("clock-picker");
+  const prompt = el("clock-prompt");
+  const lists = {phone: el("clock-phones"), shot: el("clock-shots")};
+  picker.hidden = true;
+  for (const list of Object.values(lists)) {
+    list.replaceChildren();
+    list.onscroll = null;
+    list.scrollTop = 0;
+  }
+  const saved = group?.selected_pair;
+  const offered = group && group.proposal !== null && (!desktop || (group.clear && !group.declined));
+  if (!group || !el("clocks").open || (!saved && (offered || group.approved !== null))) return;
+  const photos = items.filter(p => p.trip === group.trip && p.has_preview && p.recorded && p.kind === "photo");
+  const choices = {
+    phone: photos.filter(p => p.clock_reference && p.camera !== group.camera),
+    shot: photos.filter(p => p.clock_target && p.camera === group.camera)
+  };
+  picker.hidden = false;
+  const available = choices.phone.length && choices.shot.length;
+  el("clock-columns").hidden = !available;
+  if (!available) {
+    prompt.textContent = "To match a moment, add dated phone and camera photos with previews to this trip. You can also enter the time difference manually.";
+    return;
+  }
+  el("clock-phone-title").textContent = choices.phone.every(p => p.clock_reference === "phone") ? "Phone" : "Reference photo";
+  el("clock-shot-title").textContent = group.camera;
+  const start = "Which two photos were taken at the same moment? Pick one on each side. The second click saves the correction.";
+  prompt.textContent = saved ? "You matched these two photos. Remove approval to choose again." : start;
+  const selected = {};
+  async function pick(side, card, photo) {
+    if (saving) return;
+    const previous = selected[side];
+    if (previous) previous.card.setAttribute("aria-pressed", "false");
+    if (previous?.card === card) {
+      delete selected[side];
+      prompt.textContent = start;
+      return;
+    }
+    card.setAttribute("aria-pressed", "true");
+    selected[side] = {card, id: photo.id};
+    if (!selected.phone || !selected.shot) {
+      prompt.textContent = "Choose the same moment on the other side to save. Click the selected photo again to clear it.";
+      return;
+    }
+    prompt.textContent = "Saving the clock correction…";
+    await persist({action: "pair", camera: group.camera, trip: group.trip,
+      phone: selected.phone.id, shot: selected.shot.id});
+    // A successful save rebuilds the picker. Keep the first choice on error.
+    if (card.isConnected) {
+      card.setAttribute("aria-pressed", "false");
+      delete selected[side];
+      prompt.textContent = el("message").textContent;
+    } else if (el("revoke").isConnected && !el("revoke").hidden) {
+      el("revoke").focus({preventScroll: true});
+    }
+  }
+  for (const [side, list] of Object.entries(lists)) {
+    const rows = saved ? choices[side].filter(p => p.id === saved[side]) : choices[side];
+    rows.sort((a,b) => a.recorded.localeCompare(b.recorded) || a.id - b.id);
+    let next = 0;
+    function appendCards() {
+      for (const p of rows.slice(next, next + 24)) {
+        const card = document.createElement(saved ? "div" : "button");
+        card.className = "clock-card";
+        const photo = new Image();
+        photo.alt = "";
+        photo.loading = "lazy";
+        photo.src = thumbnail(p);
+        const date = document.createElement("span");
+        date.textContent = p.recorded.replace("T", " ");
+        const name = document.createElement("span");
+        name.textContent = p.name;
+        card.append(photo, date, name);
+        if (!saved) {
+          card.setAttribute("aria-pressed", "false");
+          card.onclick = () => pick(side, card, p);
+        }
+        list.append(card);
+        next++;
+      }
+      if (next >= rows.length) list.onscroll = null;
+    }
+    list.onscroll = () => {
+      if (list.scrollTop + list.clientHeight >= list.scrollHeight - 480) appendCards();
+    };
+    appendCards();
+  }
+}
+
+function stopRange(start, end) {
+  if (start === end) return start.replace("T", " ");
+  return start.replace("T", " ") + " – " +
+    (start.slice(0,10) === end.slice(0,10) ? end.slice(11) : end.replace("T", " "));
+}
+
 function showClock() {
   const group = groups[Number(el("group").value)];
+  showClockPair(group);
   if (!group) return;
   clockVisual(group);
   const applied = group.approved !== null;
   const value = group.approved ?? group.proposal;
   el("delta").value = value === null ? "" : clockText(value);
-  el("approve").textContent = applied ? "Update offset" : "Approve offset";
+  el("approve").textContent = applied ? "Update correction" : "Apply correction";
+  el("clock-intro").hidden = !el("clock-picker").hidden;
   el("revoke").hidden = !applied;
   const notes = [group.photos + " photos", group.anchors + " GPS photos"];
   if (applied) notes.push("Approved " + clockText(group.approved));
   if (group.approximate) notes.push("Approximate · check each pin");
-  if (group.proposal === null) {
-    notes.push(group.visual_warning || "No reliable match. Enter a known error only.");
-  } else {
-    notes.push(group.coarse ? "Approximate zone from photos" : group.matches + " matching bursts",
-               "Suggested " + clockText(group.proposal));
+  if (group.timing_margin) notes.push("Approximate time · check each pin");
+  if (!applied && group.proposal === null) {
+    notes.push(group.visual_warning || "No reliable time match");
+  } else if (!group.selected_pair && group.proposal !== null) {
+    notes.push(group.coarse ? "Approximate zone from photos" : group.matches + " matching stops");
+    if (group.method === "sessions") {
+      if (group.refined) notes.push("Close shots at " + group.refined + " stops");
+      if (!applied) notes.push("Approximate time · check before approving");
+    }
+    notes.push("Suggested " + clockText(group.proposal));
   }
   const slope = applied ? group.active_slope : group.slope;
   if (slope) notes.push("Drift " + (slope * 3600).toFixed(2) + " s/h");
   notes.push("Positive = camera fast");
-  el("clock-note").textContent = notes.join(" · ");
+  el("clock-note").textContent = plainWords(notes.join(" · "));
   el("evidence").replaceChildren();
+  if (group.selected_pair) return;
   for (const pair of group.evidence) {
     const row = document.createElement("div");
-    for (const value of [pair.camera + " · " + pair.camera_time.replace("T", " "),
-                         pair.anchor + " · " + pair.anchor_time.replace("T", " "),
-                         clockText(pair.delta)]) {
+    const cells = group.method === "sessions" ?
+      ["Camera · " + stopRange(pair.camera_time, pair.camera_end),
+       "Reference · " + stopRange(pair.anchor_time, pair.anchor_end),
+       pair.overlap ? Math.floor(pair.overlap / 60) + "m " + pair.overlap % 60 + "s overlap" : "Within stop"] :
+      [pair.camera + " · " + pair.camera_time.replace("T", " "),
+       pair.anchor + " · " + pair.anchor_time.replace("T", " "), clockText(pair.delta)];
+    for (const value of cells) {
       const label = document.createElement("span");
       label.textContent = value;
       row.append(label);
@@ -253,7 +366,7 @@ async function persist(request) {
     });
     const result = await response.json();
     if (!response.ok) {
-      el("message").textContent = result.error || "Could not save. Reload to try again.";
+      el("message").textContent = plainWords(result.error || "Could not save. Reload to try again.");
       return;
     }
     loadReview(result);
@@ -261,7 +374,7 @@ async function persist(request) {
     const index = strip.findIndex(item => item.id === last);
     if (index >= 0) choose(index, false);
     else if (desktop && strip.length) choose(Math.min(prior,strip.length-1), false);
-    el("message").textContent = "Saved in this library.";
+    el("message").textContent = desktop && checking() && !panel.open ? "" : "Saved in this library.";
     if (desktop) {
       clearTimeout(savedTimer);
       savedTimer = setTimeout(() => {
@@ -301,7 +414,8 @@ async function start() {
   loadReview(data);
   el("library").textContent = data.demo ? "Demo library" : "Local library";
   el("demo-note").hidden = !data.demo;
-  if (data.demo && data.tracks.length) el("demo-note").textContent =
+  if (data.demo && data.tracks.length) el("demo-note").textContent = data.desktop ?
+    "This sample uses two synthetic visits. Return to my library brings you back to your own photos." :
     "Two synthetic visits. Approve +03:00:06 for Demo Camera to add ten track estimates.";
   if (data.desktop) setupDesktop(data);
   if (!items.length) return;
@@ -313,6 +427,7 @@ async function start() {
   for (const [id, label] of trips) el("trip").add(new Option(label, String(id)));
   el("scope").onchange = el("camera").onchange = el("trip").onchange = applyFilters;
   el("group").onchange = showClock;
+  el("clocks").ontoggle = () => showClockPair(groups[Number(el("group").value)]);
   el("approve").onclick = () => saveClock("approve");
   el("revoke").onclick = () => saveClock("revoke");
   el("public").onclick = () => {
@@ -321,6 +436,7 @@ async function start() {
   };
   el("confirm").onclick = () => persist({action: "confirm", id: strip[selected].id});
   el("undo").onclick = () => persist({action: "reset", id: strip[selected].id});
+  el("position").oninput = schedulePins;
   el("edit").onclick = () => {
     if (desktop) gridMode(false);
     const item = strip[selected];
@@ -328,9 +444,17 @@ async function start() {
     el("longitude").value = item.lon ?? "";
     el("map-hint").hidden = !map;
     el("position").hidden = false;
+    if (checking()) el("pin-actions").hidden = true;
     el("latitude").focus();
   };
-  el("cancel").onclick = () => { el("position").hidden = true; };
+  el("cancel").onclick = () => {
+    el("position").hidden = true;
+    if (checking()) {
+      showCheckPhoto(strip[selected]);
+      schedulePins();
+      el("move-pin").focus();
+    }
+  };
   el("position").onsubmit = event => {
     event.preventDefault();
     return persist({action: "locate", id: strip[selected].id,
@@ -363,13 +487,19 @@ async function start() {
   el("fit").disabled = !places.length;
   showStrip();
   fitMap();
+  if (desktop && sessionStorage.getItem("check-import")) {
+    sessionStorage.removeItem("check-import");
+    beginCheck(true);
+  }
   if (data.map) {
     try {
       await loadMap(event => {
         if (el("position").hidden) return;
         el("latitude").value = event.lngLat.lat.toFixed(6);
         el("longitude").value = nearby(event.lngLat.lng, 0).toFixed(6);
+        schedulePins();
       }, api => setupMaps(api, data));
+      if (checking()) showCheckPhoto(strip[selected]);
     } catch {
       offline = true;
       schedulePins();

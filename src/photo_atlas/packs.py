@@ -12,6 +12,8 @@ import tempfile
 from urllib.request import Request, urlopen
 import zlib
 
+from . import __version__
+
 SOURCE = "https://bundle.tiles.coalition.space"
 KINDS = {1: "vector", 2: "PNG", 3: "JPEG", 4: "WebP", 5: "AVIF"}
 LIMIT = 4 * 1024**2
@@ -179,7 +181,7 @@ def import_pack(root, path):
 
 
 def fetch(url):
-    return urlopen(Request(url, headers={"User-Agent": "Photo-Atlas/8.0 (offline map downloader)",
+    return urlopen(Request(url, headers={"User-Agent": f"Photo-Atlas/{__version__} (offline map downloader)",
                                         "Accept-Encoding": "identity"}), timeout=60)
 
 

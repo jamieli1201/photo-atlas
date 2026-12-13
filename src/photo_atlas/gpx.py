@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from xml.etree import ElementTree as ET
 
-from .recovery import MAX_SPEED, distance, seconds
+from .recovery import MAX_SPEED, allow_for_timing, distance, seconds
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tracks (
@@ -189,12 +189,13 @@ def locate(rows, tracks, approvals, approximate, groups):
                        lon=(a["lon"] + f * ((b["lon"]-a["lon"]+180) % 360-180) + 180) % 360-180,
                        gpx=True, confidence="High" if radius <= 150 else "Moderate" if radius <= 600 else "Low",
                        radius=radius, reason=f"GPX · {name} · {zone_text(zone)} · {span:g} s interval")
-            hits.setdefault(item["id"], []).append(fix)
+            hits.setdefault(item["id"], []).append((fix, speed))
     for _, item, _ in candidates:
         matches = hits.get(item["id"])
         if matches:
-            best = min(matches, key=lambda m: m["radius"])
-            if any(distance(best, m) > 50 for m in matches):
+            best, best_speed = min(matches, key=lambda m: m[0]["radius"])
+            if any(distance(best, m) > 50 for m, _ in matches):
                 item["track_warning"] = "GPX tracks disagree"
             else:
                 item.update(best)
+                allow_for_timing(item, best_speed)

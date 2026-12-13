@@ -45,7 +45,7 @@ def resource(root: Path, assets: Path | None, name: str, demo: bool, *, maps=(),
         return "application/x-protobuf", file.read_bytes() if file.is_file() else b""
     if name == "viewer.js":
         # One ordered script. A reload cannot leave a partial set of globals.
-        parts = ("map.js", "ai.js", "explorer.js", "offline.js", "app.js", "desktop.js")
+        parts = ("map.js", "ai.js", "explorer.js", "offline.js", "app.js", "desktop.js", "guide.js")
         return "text/javascript; charset=utf-8", b"\n;\n".join((ASSETS / p).read_bytes() for p in parts)
     if name in LOCAL:
         mime = LOCAL[name]

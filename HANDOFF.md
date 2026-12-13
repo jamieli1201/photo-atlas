@@ -1,17 +1,16 @@
 ## 1. Release
 
-V8.0.0 extends reviewed V7. Native Apple Silicon DMG and Windows x64 installer builds, an opt-in update checker, a separate AI runtime and moss themes. The reviewed three-OS test workflow and every earlier test are unchanged.
+Photo Atlas 8.1.0, Parts 1B and 2. Extends the reviewed Part 1 ZIP with more reliable clock matching and the desktop Add photos → Check → Share workflow.
 
 ## 2. File tree
 
-- `.github/workflows/` contains test.yml and release.yml.
-- `packaging/` contains build.py, launcher.c, mac.sh, entitlements.plist, windows.ps1 and windows.iss.
-- `src/photo_atlas/` adds bundle.py, runtime.py and updates.py alongside the existing desktop, CLI, static and public code.
-- `tests/test_release.py` adds 21 cases. Root files include the V7 source launchers, pyproject.toml, setup.py, publish.example.toml, README, HANDOFF, license and ignore rules.
+- `src/photo_atlas/` contains recovery, database, imports, desktop host and server. `static/guide.js` connects the new screens to the existing viewer. `public/` holds the gallery.
+- `tests/` includes `test_guide.py`, updated desktop and pairing tests, and `fixtures/natural_trip.py` with an optional seed.
+- Root includes launchers, project metadata, privacy example, README and MIT license. Packaging, vendored maps and both GitHub workflows are unchanged.
 
-## 3. Test, demo and release
+## 3. Test and demo
 
-In a fresh Python 3.12 environment, with Node and optionally ExifTool
+In a Python 3.12 environment at the repo root, with Node available
 
 ```sh
 python -m pip install -e ".[test]"
@@ -20,49 +19,56 @@ python -m playwright install chromium
 python -m pytest -q -rfE
 photo-atlas app --self-test
 photo-atlas doctor
-photo-atlas demo --explorer --offline
+photo-atlas demo --explorer --offline --no-serve
 ```
 
-Expect 112 tests with all prerequisites. Missing ExifTool or Node skips their integration checks. The self-test expects 34 items, +03:00:06 and one public JPEG without GPS or map packs. The browser demo starts with 21 mapped, then 31 after clock approval. Ctrl+C stops it.
-
-To build locally on the target OS from a clean checkout
+Expect 139 cases with prerequisites. Self-test checks 34 items, +03:00:06 and one public JPEG without GPS. The CLI demo proposes the correction. Desktop applies it. On Mac or Windows use an empty test folder for the desktop demo.
 
 ```sh
-python -m pip install uv==0.13.15 ziglang==0.14.1
-python packaging/build.py
+python -m pip install -e ".[desktop]"
+photo-atlas --library sample-check app --offline
 ```
 
-The build runs its own self-test. On Mac run `"build/desktop/Photo Atlas.app/Contents/MacOS/PhotoAtlas" --smoke-test`. On Windows run `Start-Process 'build\desktop\Photo Atlas\Photo Atlas.exe' -ArgumentList '--smoke-test' -Wait -PassThru` and check ExitCode 0. Expect a temporary offline window that closes itself.
+Try a sample trip → Looks right three times → Share → Use my favorites → Continue to privacy → Continue without a circle **for this synthetic sample** → Export for my website. Nine app clicks plus choosing a destination. Expect three photos.
 
-After review, merge the complete repo into `jamieli1201/photo-atlas` including both workflows. For this release push tag `v8.0.0` on that commit. Tags must match pyproject.toml and the package version. Release jobs build, transfer the installers to clean runners, exercise install, self-test, replacement, offline window and library preservation, then wait for Tests on the same commit. The Windows job also uninstalls. Release assets are `Photo-Atlas-v8.0.0-macOS-arm64.dmg`, `Photo-Atlas-v8.0.0-Windows-x64.exe` and `SHA256SUMS`.
+To reproduce Yosemite, use new paths per seed. Replace 7 with 11 or 23 throughout.
+
+```sh
+python tests/fixtures/natural_trip.py day7 7
+photo-atlas --library check7 import day7/iPhone --trip Yosemite
+photo-atlas --library check7 import "day7/Sony a7R VI" --trip Yosemite
+photo-atlas --library check7 analyze
+```
 
 ## 4. Dependencies
 
-Standalone CPython 3.12.16 from uv, Zig 0.14.1, Inno Setup 6, Microsoft’s x64 offline WebView2 installer and macOS WebKit. Desktop uses pywebview 6.2.1, osxphotos 0.78.3 on Mac, certifi, Pillow, pillow-heif and ExifRead. See pyproject.toml for ranges. Vendored MapLibre 6.17.0, PMTiles 4.5.0, fonts and GeoNames remain. Optional Torch 2.10.0, torchvision 0.25.0, OpenCLIP 3.3.0 and OpenCV install separately.
+No new dependencies. Python 3.11+, Pillow ≥12.2,<14, pillow-heif ≥1.3,<2 and ExifRead ≥3.5,<4. Desktop uses pywebview 6.2.1, certifi ≥2024.7 and osxphotos 0.78.3 on Mac. Local MapLibre 6.17.0 and PMTiles 4.5.0. AI stays optional. Full ranges in pyproject.toml.
 
 ## 5. Decisions
 
-- The ZIP contains source. The root launchers still need Python. Jamie should use a Release installer.
-- Installer builds isolate Python and exclude Torch. AI wheels are import-tested before activation in the per-user Photo Atlas support folder. Weights remain in the library.
-- The app refuses libraries inside its installation. Windows versions have separate program folders. Old versions can consume disk space until uninstall.
-- Check for updates runs on request only. Release notes are plain text. The app verifies the saved file against SHA256SUMS before revealing its folder. It never runs the installer.
-- Leave secrets unset. Apple Silicon gets the required local code seal without a Developer ID. Optional signing uses base64 MAC_CERTIFICATE, MAC_CERTIFICATE_PASSWORD, MAC_IDENTITY, APPLE_ID, APPLE_PASSWORD (app-specific) and APPLE_TEAM_ID together. Windows uses base64 WINDOWS_CERTIFICATE and WINDOWS_CERTIFICATE_PASSWORD. Keep secrets in GitHub.
-- Light moss is #3D5A2A on #EEF2E8. Dark mode uses #BAD99C on #283924.
+- Count each device separately. Ten-minute gaps start new stops. A GPS reference within 100 m of the stop’s first position can bridge gaps up to 40 minutes.
+- Try precise bursts first. Otherwise test each quarter hour within ±180 seconds. Pair stops one-to-one. Reward coverage and midpoint agreement, penalize shifts away from the zone, and reward matches at both trip ends.
+- Require score ≥2.5 and three pairs where the shorter stop’s midpoint lands inside the longer one. Close shots at two stops can refine seconds.
+- Ignore nearby shifts within the same zone. Adjacent zones describe the same peak if at least half the larger set of centered pairs is shared. A distinct rival scoring ≥80% vetoes the proposal.
+- Weaker partial matches also need a 1.75-point lead. Waive that margin for complete pairings or clear matches. Clear means ≥4 centered pairs covering at least half the smaller schedule and score ≥0.82 per pair.
+- Auto-apply only clear session matches or ≥4 burst matches with fitted errors ≤10 seconds. Skip conflicts, visual-only guesses, prior decisions and unrelated trips. Undo survives reimport. Session estimates retain 180 seconds of timing uncertainty, 90 after refinement.
+- Existing libraries take precedence over the new Pictures default. Mac Photos defaults on for one dated trip with an existing permission grant. AI and offline mode start off.
+- Favorites add four- and five-star shots. Preview saves explicit picks atomically. Export rechecks the preview. Routes start off.
 
 ## 6. Limits and checks
 
-104 tests passed here. macOS denied all eight Chromium launches before assertions. The available browser verified the simulated check, inert release notes, verified folder reveal, offline reload and opt-out. Workflow lint passed. The arm64 app passed its isolated self-test and ad hoc signature check. The separate AI runtime imported real Torch, OpenCLIP and OpenCV. The x64 GUI launcher cross-compiled and Windows dependencies resolved.
+Seeds 7, 11 and 23 yielded +10807, +10762 and +10800 seconds across 4, 5 and 5 stops. Errors were 35, 80 and 42 seconds. All four next-day photos stayed Unknown in each run. Independent and competing schedules stayed unresolved. Unrelated schedules can still coincide, and identical camera models share a clock within a trip.
 
-Local macOS blocked native application registration and disk-image creation. Actual DMG mounting, Windows setup, hosted CI, signing, live GitHub updates, iCloud and GPU need external verification. No tag or release was published. Checksums from the same GitHub release detect corruption but cannot authenticate a compromised publisher.
+129 tests passed on macOS. All ten Playwright tests failed at Chromium launch before assertions because macOS denied Mach port registration. In the available browser I verified the sample export, Yosemite import, pairing, Undo, pin editing, keyboard review, privacy, filters, comparisons and 390 px reload using synthetic data and mock dialogs. Hosted CI, installers, real Photos access and GPU hardware remain unverified. Run the full three-OS matrix before tagging `v8.1.0`.
 
 ## 7. First trip and public export
 
-Install from Releases, choose a private library outside the app and add home circles. Import one Sony folder with New trip. Review dates, optionally add Apple Photos and attach GPX. Analyze, confirm the camera clock, review guesses and mark safe shots public. Use Publish to review the rounded map and optional routes. Export to an empty parent outside the library. Replace the whole public gallery with only the generated folder. CLI equivalent is `photo-atlas --library PATH export exports/photo-atlas`.
+Pick the Sony and phone folders together. Check the suggested dates, merge suggestions if necessary and import. Check the clock evidence or match two photos. Confirm or move pins. In Share, select photos, protect home, inspect the rounded preview and export outside the library. Replace the whole website gallery with the generated `photo-atlas/` folder. To rebuild saved picks use `photo-atlas --library PATH export exports/photo-atlas`.
 
-If anything looks wrong, share OS, version, redacted System check, failing step, expected result and whether the sample reproduces it. Keep originals, paths, GPS, configuration and databases private.
+For trouble, send Claude the version, OS, redacted System check, camera models, stop count, expected and suggested times, and whether the sample reproduces it. Omit paths, coordinates, databases and originals.
 
 Also: I built Photo Atlas to see where I took my photos and compare the same places across trips.
 
 ## 8. Suggested commit
 
-`Build standalone Photo Atlas installers and add verified manual updates and moss themes`
+`Recover camera clocks across long stops and guide desktop import, review and sharing in 8.1.0`

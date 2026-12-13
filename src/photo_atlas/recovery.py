@@ -19,68 +19,115 @@ class StaleReview(ValueError):
     """A second viewer or import changed the evidence after this page loaded."""
 
 
-def seconds(item):
+def seconds(item, field="taken"):
     # Compare displayed device wall times. Applying the host timezone here would
     # make the very same trip produce different answers on different machines.
-    return int((datetime.fromisoformat(item["taken"]) - EPOCH).total_seconds())
+    return int((datetime.fromisoformat(item[field]) - EPOCH).total_seconds())
 
 
-def starts(rows):
-    """Keep the first photo after a two-minute pause so bursts get one vote."""
-    events = []
-    previous = None
-    for item in rows:
-        if not item["taken"]:
-            continue
-        t = seconds(item)
-        if previous is None or t - previous >= 120:
-            events.append((t, item))
-        previous = t
-    return events
+# A two-minute pause can start a burst, but only a ten-minute break starts
+# another independent vote. Work in recorded wall time, even across midnight.
+STOP_GAP = 600
+ZONE = 900
+FINE = 90
+WINDOW = 20
+SEARCH = 180
 
 
-def detect(camera, phone, hint=None):
-    """Find a distinct cluster of offsets across independent capture events."""
-    shots, anchors = starts(camera), starts(phone)
-    minimum = 2 if hint is not None else 3
-    if min(len(shots), len(anchors)) < minimum:
-        return None
-    times = [t for t, _ in anchors]
-    # Small clock errors occur around whole, half or quarter-hour zone jumps.
-    votes = defaultdict(list)
-    for t, item in shots:
-        lo = bisect_left(times, t - MAX_OFFSET)
-        hi = bisect_right(times, t + MAX_OFFSET)
-        for ref, anchor in anchors[lo:hi]:
-            delta = t - ref
-            zone = round(delta / 900) * 900
-            if abs(delta - zone) <= 90 and (hint is None or hint == zone):
-                votes[zone].append((delta, t, item, anchor))
+class Session:
+    def __init__(self, t):
+        self.start = self.end = t
+        self.photos = {}
+        self.bursts = []
 
+    def add(self, t, item):
+        if not self.photos or t - self.end >= 120:
+            self.bursts.append(t)
+        self.photos[t] = item
+        self.end = t
+
+    @property
+    def middle(self):
+        return (self.start + self.end) / 2
+
+
+def sessions(rows, *, reference=False):
+    dated = [(seconds(item), item) for item in rows if item["taken"]]
+    dated.sort(key=lambda p: p[0])
+    stops = []
+    for t, item in dated:
+        if not stops or t - stops[-1].end >= STOP_GAP:
+            # A phone often comes out only twice at a long stop. Count that
+            # visit once when its original GPS shows no change of place.
+            same_place = (reference and stops and t - stops[-1].end <= 2400
+                          and item.get("lat") is not None)
+            if same_place:
+                first = stops[-1].photos[stops[-1].start]
+                same_place = first.get("lat") is not None and distance(first, item) <= 100
+            if not same_place:
+                stops.append(Session(t))
+        stops[-1].add(t, item)
+    return stops
+
+
+def _consensus(votes, minimum):
+    """One representative per stop in a tight band of time differences.
+
+    Within 20 s of a fixed shift, distinct intervals separated by 600 s
+    cannot share a shot. Retain one vote per pair, even in a long burst.
+    """
     ranked = []
-    for candidates in votes.values():
-        candidates.sort(key=lambda p: p[0])
-        first = 0
-        for last, pair in enumerate(candidates):
-            while pair[0] - candidates[first][0] > 20:
-                first += 1
-            if last - first + 1 >= minimum:
-                ranked.append((last - first + 1, candidates, first, last))
-    if not ranked:
+    winner = {}
+    for buckets in votes.values():
+        deltas = sorted(buckets)
+        for left, delta in enumerate(deltas):
+            right = bisect_right(deltas, delta + WINDOW)
+            # Only score maximal windows. A subset cannot have more support.
+            if left and deltas[right - 1] - deltas[left - 1] <= WINDOW:
+                continue
+            center = (delta + deltas[right - 1]) / 2
+            chosen = {}
+            for d in sorted(deltas[left:right], key=lambda n: abs(n - center)):
+                for key, pair in buckets[d].items():
+                    chosen.setdefault(key, pair)
+            if len(chosen) >= 2:
+                ranked.append((len(chosen), median(p[0] for p in chosen.values())))
+                if len(chosen) > len(winner):
+                    winner = chosen
+    count = len(winner)
+    if count < minimum:
         return None
-    ranked.sort(key=lambda entry: -entry[0])
-    count, group, start, end = ranked[0]
-    matches = sorted(group[start:end + 1], key=lambda pair: pair[1])
+    best = median(p[0] for p in winner.values())
+    # A busy trip can produce three loose coincidences. Unless those
+    # agree to within a couple seconds, require a two-stop lead.
+    spread = max(p[0] for p in winner.values()) - min(p[0] for p in winner.values())
+    if any(abs(value - best) > WINDOW and
+           (n >= .8 * count or (minimum == 3 and spread > 2 and n == count - 1))
+           for n, value in ranked):
+        return None
+    return sorted(winner.values(), key=lambda p: p[1])
+
+
+def _bursts(shots, anchors, hint):
+    refs = [(t, stop) for stop in anchors for t in stop.bursts]
+    times = [t for t, _ in refs]
+    votes = defaultdict(lambda: defaultdict(dict))
+    for stop in shots:
+        for t in stop.bursts:
+            lo = bisect_left(times, t - MAX_OFFSET)
+            hi = bisect_right(times, t + MAX_OFFSET)
+            for ref, anchor in refs[lo:hi]:
+                delta = t - ref
+                zone = round(delta / ZONE) * ZONE
+                if abs(delta - zone) <= FINE and (hint is None or hint == zone):
+                    votes[zone][delta].setdefault((stop, anchor),
+                        (delta, t, stop.photos[t], anchor.photos[ref]))
+    matches = _consensus(votes, 3)
+    if not matches:
+        return None
+    count = len(matches)
     span = matches[-1][1] - matches[0][1]
     offset = round(median(p[0] for p in matches))
-    if span < 600 or count < .35 * min(len(shots), len(anchors)):
-        return None
-    for support, other, left, right in ranked[1:]:
-        if support < .8 * count:
-            break
-        if other[right][0] < offset - 20 or other[left][0] > offset + 20:
-            return None  # Repeated, equally plausible shooting patterns.
-
     origin = matches[0][1]
     slope = 0.0
     # Estimate gradual drift only with a long baseline and a consistent trend.
@@ -99,8 +146,157 @@ def detect(camera, phone, hint=None):
     evidence = [{"camera": p[2]["name"], "camera_time": p[2]["taken"],
                  "anchor": p[3]["name"], "anchor_time": p[3]["taken"], "delta": p[0]}
                 for p in matches]
-    return {"proposal": offset, "origin": origin, "slope": slope, "matches": count,
+    precise = count >= 4 and all(abs(p[0] - offset - slope * (p[1] - origin)) <= 10 for p in matches)
+    return {"proposal": offset, "origin": origin, "slope": slope, "matches": count, "clear": precise,
             "evidence": evidence[:5] + (evidence[-1:] if count > 5 else [])}
+
+
+def _overlap(a, b, shift):
+    """Fraction of the shorter session covered, or a single shot inside a stop."""
+    overlap = min(a.end - shift, b.end) - max(a.start - shift, b.start)
+    shorter = min(a.end - a.start, b.end - b.start)
+    if overlap < 0 or overlap < shorter / 3:
+        return None
+    return overlap, overlap / shorter if shorter else 1.0
+
+
+def _refine(pairs, shift):
+    # Look inside the stops, including photos the burst pass never sees.
+    # One coincidental close shot cannot supply seconds, nor can a busy stop.
+    votes = defaultdict(lambda: defaultdict(dict))
+    for a, b in pairs:
+        times = list(b.photos)
+        for t in a.photos:
+            i = bisect_left(times, t - shift)
+            for ref in times[max(i - 1, 0):i + 1]:
+                delta = t - ref
+                if abs(delta) <= MAX_OFFSET and abs(delta - shift) <= FINE:
+                    votes[0][delta].setdefault((a, b), (delta, t, a.photos[t], b.photos[ref]))
+    return _consensus(votes, 2)
+
+
+def _session_match(shots, anchors, hint):
+    # Only consider windows whose midpoints can agree within half a zone
+    # step. Never treat several isolated, disjoint bursts as a long session.
+    times = [s.middle for s in anchors]
+    candidates = defaultdict(list)
+    limit = MAX_OFFSET + ZONE // 2
+    for a in shots:
+        lo = bisect_left(times, a.middle - limit)
+        hi = bisect_right(times, a.middle + limit)
+        for b in anchors[lo:hi]:
+            if max(a.end - a.start, b.end - b.start) < 120:
+                continue
+            diff = a.middle - b.middle
+            nearest = round(diff / ZONE) * ZONE
+            for zone in (nearest, nearest + (ZONE if diff > nearest else -ZONE)):
+                if abs(zone) > MAX_OFFSET or (hint is not None and zone != hint):
+                    continue
+                # An isolated shot can support a zone if it is already
+                # inside the other stop. Do not slide it into a match.
+                if (a.start == a.end or b.start == b.end) and _overlap(a, b, zone) is None:
+                    continue
+                if abs(diff - zone) <= ZONE / 2 + SEARCH:
+                    candidates[zone].append((a, b, diff))
+
+    ranked = []
+    winner = None
+    for zone, options in candidates.items():
+        if len(options) < 2:
+            continue
+        for residual in range(-SEARCH, SEARCH + 1, 30):
+            shift = zone + residual
+            if abs(shift) > MAX_OFFSET:
+                continue
+            edges = []
+            for a, b, diff in options:
+                error = abs(diff - shift)
+                if error > ZONE / 2:
+                    continue
+                hit = _overlap(a, b, shift)
+                if hit is not None:
+                    _, coverage = hit
+                    quality = .55 + .45 * coverage - .18 * error / (ZONE / 2)
+                    edges.append((quality, a, b))
+            # A long session must never stand in for multiple shorter ones.
+            used, pairs, score = set(), [], 0
+            for quality, a, b in sorted(edges, key=lambda e: -e[0]):
+                if a in used or b in used:
+                    continue
+                used.update((a, b))
+                pairs.append((a, b))
+                score += quality
+            if len(pairs) < 2:
+                continue
+            # Prefer the zone itself over shifting every stop to line up
+            # first shots. Reward agreement at both ends of the trip.
+            score -= len(pairs) * .18 * abs(residual) / SEARCH
+            if shots[0] in used and anchors[0] in used and shots[-1] in used and anchors[-1] in used:
+                score += .5
+            # Edge contact alone is weak evidence. At least three matches
+            # must put the midpoint of the shorter interval inside the longer.
+            support = frozenset((a, b) for a, b in pairs
+                                if abs(a.middle - b.middle - shift) <= max(a.end-a.start, b.end-b.start)/2)
+            ranked.append((score, zone, shift, support))
+            if winner is None or (score, -abs(residual)) > winner[:2]:
+                winner = score, -abs(residual), zone, shift, pairs, support
+    if winner is None:
+        return None
+    best, _, zone, shift, pairs, strong = winner
+    if len(strong) < 3 or best < 2.5:
+        return None
+    # A broad, well-centred consensus is stronger than a few overlaps
+    # at the edges of otherwise unrelated shooting schedules.
+    clear = (len(strong) >= 4 and best >= .82 * len(pairs)
+             and 2 * len(strong) >= min(len(shots), len(anchors)))
+    lead = 0 if clear or len(pairs) == len(shots) == len(anchors) else 1.75
+    for score, other, value, keys in ranked:
+        if score < .8 * best and best - score >= lead:
+            continue
+        if other == zone and (abs(value - shift) <= SEARCH or score < .8 * best):
+            continue
+        # Broad stops can support two neighbouring zone ticks. Only
+        # independent pairings are rivals, including within the same zone.
+        if abs(other - zone) <= ZONE and len(strong & keys) * 2 >= max(len(strong), len(keys)):
+            continue
+        return None
+    pairs.sort(key=lambda p: p[0].start)
+    close = _refine(pairs, shift)
+    if close:
+        refined = round(median(p[0] for p in close))
+        # Refinement must still explain the stops that established the zone.
+        if abs(refined - zone) <= SEARCH and all(_overlap(a, b, refined) for a, b in pairs):
+            shift = refined
+        else:
+            close = None
+    evidence = [{"camera_time": a.photos[a.start]["taken"], "camera_end": a.photos[a.end]["taken"],
+                 "anchor_time": b.photos[b.start]["taken"], "anchor_end": b.photos[b.end]["taken"],
+                 "overlap": _overlap(a, b, shift)[0]} for a, b in pairs]
+    return {"proposal": shift, "origin": pairs[0][0].start, "slope": 0, "clear": clear,
+            "method": "sessions", "matches": len(pairs), "refined": len(close or []),
+            "evidence": evidence[:5] + (evidence[-1:] if len(evidence) > 5 else [])}
+
+
+def detect(camera, phone, hint=None):
+    """Try precise bursts first, then compare the time spent at each stop."""
+    shots = sessions(camera)
+    if len(shots) < 3:
+        return None
+    # Never manufacture a long phone session from shots on different devices.
+    devices = defaultdict(list)
+    for item in phone:
+        devices[item.get("camera")].append(item)
+    references = [stops for rows in devices.values() if len(stops := sessions(rows, reference=True)) >= 3]
+    for detector in (_bursts, _session_match):
+        results = [r for refs in references if (r := detector(shots, refs, hint))]
+        if results:
+            best = max(results, key=lambda r: r["matches"])
+            for other in results:
+                if (other["matches"] >= .8 * best["matches"]
+                        and abs(other["proposal"] - best["proposal"]) > WINDOW):
+                    return None
+            return best
+    return None
 
 
 def distance(a, b):
@@ -108,6 +304,16 @@ def distance(a, b):
     dlon = math.radians(b["lon"] - a["lon"])
     h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
     return 12_742_000 * math.asin(math.sqrt(min(1, h)))
+
+
+def allow_for_timing(item, speed):
+    """A time inferred from stops must not produce a same-second precision claim."""
+    margin = item.get("timing_margin")
+    if margin:
+        item["radius"] += math.ceil(margin * max(1.5, speed))
+        if item["confidence"] != "Low":
+            item["confidence"] = "Low" if item["radius"] > 600 else "Moderate"
+        item["reason"] += " · Approximate camera time"
 
 
 class Track:
@@ -137,6 +343,10 @@ class Track:
                 return
             item.update(lat=anchor["lat"], lon=anchor["lon"], radius=30,
                         confidence="High", reason="Same second as " + anchor["name"])
+            if item.get("timing_margin"):
+                speeds = [distance(anchor, self.points[i]) / abs(self.times[i] - t)
+                          for i in (pos - 1, pos + 1) if 0 <= i < len(self.points) and self.points[i]]
+                allow_for_timing(item, min(MAX_SPEED, max(speeds, default=0)))
             return
         a, b = self.points[pos - 1], self.points[pos]
         if not a or not b:
@@ -162,9 +372,10 @@ class Track:
             confidence = "Low"
         item.update(lat=lat, lon=lon, radius=radius, confidence=confidence,
                     reason=f'{a["name"]} → {b["name"]} · {gap}s · {speed:.1f} m/s')
+        allow_for_timing(item, speed)
 
 
-def recover_trip(rows, approvals, fixes, approximate=()):
+def recover_trip(rows, approvals, fixes, approximate=(), details=None):
     groups = []
     cameras = defaultdict(list)
     tagged = []
@@ -185,17 +396,30 @@ def recover_trip(rows, approvals, fixes, approximate=()):
 
     # Prefer identifiable phones. Other tagged cameras can act as references
     # when the catalog has no phone model, but never vote for their own clock.
-    phones = [p for p in tagged if any(word in p["camera"].lower()
-              for word in ("iphone", "phone", "pixel", "galaxy", "sm-"))]
+    def is_phone(p):
+        model = (p["camera"] or "").lower()
+        return any(word in model for word in ("iphone", "phone", "pixel", "galaxy", "sm-"))
+
+    phones = [p for p in tagged if is_phone(p)]
+    for p in phones or tagged:
+        p["clock_reference"] = "phone" if phones else "gps"
+    # A phone without GPS can still provide the time for an explicit pair.
+    # Only original GPS photos vote in detection or supply locations.
+    for shots in cameras.values():
+        for p in shots:
+            if p["taken"]:
+                p["clock_target"] = True
+                if is_phone(p):
+                    p["clock_reference"] = "phone"
     for camera, shots in sorted(cameras.items()):
         trip = shots[0]["trip"]
         anchors = [p for p in (phones or tagged) if p["camera"] != camera]
         track = Track(anchors)
         pairs = visual.clock_pairs(shots, phones) if phones and any("visual" in s for s in shots) else []
         zone = visual.hint(pairs)
-        burst = detect(shots, anchors)
-        conflict = burst and zone is not None and abs(zone - burst["proposal"]) > 300
-        clock = burst or (detect(shots, anchors, zone) if zone is not None else None) or {
+        timing = detect(shots, anchors)
+        conflict = timing and zone is not None and abs(zone - timing["proposal"]) > 300
+        clock = timing or (detect(shots, anchors, zone) if zone is not None else None) or {
             "proposal": None, "origin": 0, "slope": 0, "matches": 0, "evidence": []
         }
         if pairs:
@@ -214,6 +438,11 @@ def recover_trip(rows, approvals, fixes, approximate=()):
         if not approved:
             continue
         offset, origin, slope = approved
+        margin, phone, shot = (details or {}).get((trip, camera), (0, None, None))
+        if phone is not None:
+            clock["selected_pair"] = {"phone": phone, "shot": shot}
+        if margin:
+            clock["timing_margin"] = margin
         for item in shots:
             if not item["taken"]:
                 continue
@@ -225,6 +454,8 @@ def recover_trip(rows, approvals, fixes, approximate=()):
                 item["reason"] = "Clock correction outside date range"
                 continue
             if not item["manual"]:
+                if margin:
+                    item["timing_margin"] = margin
                 track.estimate(item, corrected)
                 if clock.get("approximate") and item["lat"] is not None:
                     # Visual-only offsets carry minutes of uncertainty. Do not
@@ -244,7 +475,11 @@ def snapshot(db, columns, *, use_visual=True):
     approximate = {tuple(r) for r in db.execute("SELECT trip,camera FROM approximate_clocks")}
     fixes = {key: (lat, lon) for key, lat, lon in db.execute("SELECT * FROM fixes ORDER BY media_id")}
     marked = dict(db.execute("SELECT media_id,digest FROM public_photos ORDER BY media_id"))
-    revision = sha256(repr((approvals, sorted(approximate), fixes, marked)).encode())
+    details = {(trip, cam): (margin, phone, shot) for trip, cam, margin, phone, shot in
+               db.execute("SELECT * FROM clock_details ORDER BY trip,camera")}
+    decisions = {(trip, cam): auto for trip, cam, auto in
+                 db.execute("SELECT * FROM clock_decisions ORDER BY trip,camera")}
+    revision = sha256(repr((approvals, sorted(approximate), details, decisions, fixes, marked)).encode())
     from . import gpx, explorer
     tracks = gpx.load(db, revision)
     ratings = dict(db.execute("SELECT * FROM ratings ORDER BY media_id"))
@@ -265,7 +500,12 @@ def snapshot(db, columns, *, use_visual=True):
     from .jobs import progress
     for trip, trip_rows in by_trip.items():
         progress()
-        trip_groups = recover_trip(trip_rows, approvals, fixes, approximate)
+        trip_groups = recover_trip(trip_rows, approvals, fixes, approximate, details)
+        for group in trip_groups:
+            decision = decisions.get((trip, group["camera"]))
+            if decision is not None:
+                group["automatic"] = bool(decision) and group["approved"] is not None
+                group["declined"] = not decision and group["approved"] is None
         groups.extend(trip_groups)
         gpx.locate(trip_rows, tracks.get(trip), approvals, approximate, trip_groups)
         for item in trip_rows:
@@ -283,6 +523,50 @@ def snapshot(db, columns, *, use_visual=True):
     return state
 
 
+def _chosen_pair(items, key, action):
+    trip, camera = key
+    by_id = {item["id"]: item for item in items if item["trip"] == trip
+             and item["kind"] == "photo" and item["recorded"] and item["has_preview"]}
+    ids = action.get("phone"), action.get("shot")
+    if any(type(i) is not int or i not in by_id for i in ids):
+        raise ValueError("Choose two dated photos from this trip.")
+    phone, shot = (by_id[i] for i in ids)
+    if (not phone.get("clock_reference") or phone["camera"] == camera
+            or not shot.get("clock_target") or shot["camera"] != camera):
+        raise ValueError("Choose a phone photo and one from the selected camera.")
+    value = seconds(shot, "recorded") - seconds(phone, "recorded")
+    if abs(value) > MAX_OFFSET:
+        raise ValueError("These photos are over 26 hours apart. Choose the same moment.")
+    return value, ids
+
+
+def mark_public(db, key):
+    path, size, modified = db.execute(
+        "SELECT path,size,modified FROM media WHERE id=?", (key,)).fetchone()
+    path = Path(path)
+    try:
+        stat = path.stat()
+        if path.is_symlink() or (stat.st_size, stat.st_mtime_ns) != (size, modified):
+            raise ValueError("Photo changed. Import it again before marking it public.")
+        with path.open("rb") as stream:
+            digest = file_digest(stream, "sha256").hexdigest()
+    except OSError as exc:
+        raise ValueError("Original unavailable. Reconnect the drive or reimport.") from exc
+    db.execute("INSERT OR REPLACE INTO public_photos VALUES (?,?)", (key, digest))
+
+
+def approve_clock(db, key, group, value):
+    slope = group["slope"] if value == group["proposal"] else 0
+    db.execute("INSERT OR REPLACE INTO clocks VALUES (?,?,?,?,?)",
+               (*key, value, group["origin"], slope))
+    if ((group.get("coarse") and value == group["proposal"]) or
+            (group.get("approximate") and value == group["approved"])):
+        db.execute("INSERT INTO approximate_clocks VALUES (?,?)", key)
+    elif group.get("method") == "sessions" and value == group["proposal"]:
+        margin = FINE if group["refined"] else SEARCH
+        db.execute("INSERT INTO clock_details VALUES (?,?,?,NULL,NULL)", (*key, margin))
+
+
 def report(db, columns, action=None):
     state = snapshot(db, columns)
     if action is None:
@@ -290,23 +574,26 @@ def report(db, columns, action=None):
     if not isinstance(action, dict) or action.get("revision") != state["revision"]:
         raise StaleReview("Library changed. Reload before saving.")
     verb = action.get("action")
-    if verb in ("approve", "revoke"):
+    if verb in ("approve", "revoke", "pair"):
         key = (action.get("trip"), action.get("camera"))
         group = next((g for g in state["groups"] if (g["trip"], g["camera"]) == key), None)
         if not group or type(key[0]) is not int:
             raise ValueError("Choose a valid trip and camera.")
         if verb == "revoke":
             db.execute("DELETE FROM clocks WHERE trip=? AND camera=?", key)
+        elif verb == "pair":
+            value, ids = _chosen_pair(state["items"], key, action)
+            db.execute("INSERT OR REPLACE INTO clocks VALUES (?,?,?,0,0)", (*key, value))
+            db.execute("INSERT INTO clock_details VALUES (?,?,0,?,?)", (*key, *ids))
         else:
             value = action.get("seconds")
             if type(value) is not int or abs(value) > MAX_OFFSET:
                 raise ValueError("Clock error must be within 26 hours.")
-            slope = group["slope"] if value == group["proposal"] else 0
-            db.execute("INSERT OR REPLACE INTO clocks VALUES (?,?,?,?,?)",
-                       (*key, value, group["origin"], slope))
-            if ((group.get("coarse") and value == group["proposal"]) or
-                    (group.get("approximate") and value == group["approved"])):
-                db.execute("INSERT INTO approximate_clocks VALUES (?,?)", key)
+            if value == group["approved"] and (group.get("selected_pair") or group.get("timing_margin")):
+                return state  # Re-saving the same value must preserve its evidence.
+            approve_clock(db, key, group, value)
+        # Undo is durable. A later import cannot silently redo this decision.
+        db.execute("INSERT OR REPLACE INTO clock_decisions VALUES (?,?,0)", key)
     elif verb in ("dismiss", "restore"):
         key, anchor = action.get("id"), action.get("anchor")
         item = next((x for x in state["items"] if x["id"] == key), None)
@@ -328,18 +615,7 @@ def report(db, columns, action=None):
         elif verb == "publish":
             if item["kind"] != "photo" or not item["has_preview"]:
                 raise ValueError("Choose a photo with a preview.")
-            path, size, modified = db.execute(
-                "SELECT path,size,modified FROM media WHERE id=?", (key,)).fetchone()
-            path = Path(path)
-            try:
-                stat = path.stat()
-                if path.is_symlink() or (stat.st_size, stat.st_mtime_ns) != (size, modified):
-                    raise ValueError("Photo changed. Import it again before marking it public.")
-                with path.open("rb") as stream:
-                    digest = file_digest(stream, "sha256").hexdigest()
-            except OSError as exc:
-                raise ValueError("Original unavailable. Reconnect the drive or reimport.") from exc
-            db.execute("INSERT OR REPLACE INTO public_photos VALUES (?,?)", (key, digest))
+            mark_public(db, key)
         elif verb == "unpublish":
             db.execute("DELETE FROM public_photos WHERE media_id=?", (key,))
         elif verb == "reset":

@@ -323,7 +323,7 @@ function updateExplorer() {
   }
   const segment = el("segment");
   events.sort((a,b) => a.t-b.t);
-  segment.replaceChildren(new Option(events.length ? "All segments (" + events.length + ")" : "No segments", ""));
+  segment.replaceChildren(new Option(events.length ? "All route sections (" + events.length + ")" : "No recorded journey", ""));
   events.forEach((e,i) => segment.add(new Option(stamp(e.t) + " · " + e.label + " · " + byTrip.get(e.trip).label, String(i))));
   segment.disabled = !events.length;
   el("play").disabled = el("seek").disabled = !timelineEnd;

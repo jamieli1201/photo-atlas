@@ -1,25 +1,25 @@
-# Photo Atlas · V8
+# Photo Atlas · 8.1.0
 
 I map photos, recover missing locations and publish selected shots. Originals stay untouched.
 
 ## Install
 
-I download one installer from [Releases](https://github.com/jamieli1201/photo-atlas/releases/latest). Python comes with it. I only open unsigned downloads I trust. I stop if a checksum differs or the system reports malware.
+I download the installer from [Releases](https://github.com/jamieli1201/photo-atlas/releases/latest). Python comes with it. I only open unsigned downloads I trust. I stop if a checksum differs or the system reports malware.
 
-- **Mac · Apple Silicon** — I open the DMG. The window shows the green mountain icon and an Applications folder. I drag Photo Atlas into Applications, eject the disk, then right-click the installed app → **Open** → **Open**. If the warning only offers Cancel or Move to Trash, I cancel. In System Settings → Privacy & Security, I scroll to the blocked app’s name, choose **Open Anyway**, authenticate and confirm.
-- **Windows · x64** — I open the EXE. If SmartScreen shows “Windows protected your PC,” I click **More info**. The expanded panel shows the filename, unknown publisher and **Run anyway**. I check the name, finish setup and open Photo Atlas from Start.
+- **Mac · Apple Silicon** — I open the DMG. I drag the green mountain icon into Applications, eject the disk, then right-click the installed app → **Open** → **Open**. If the warning only offers Cancel or Move to Trash, I cancel. In System Settings → Privacy & Security, I scroll to the blocked app’s name, choose **Open Anyway**, authenticate and confirm.
+- **Windows · x64** — I open the EXE. If SmartScreen shows “Windows protected your PC,” I click **More info**. The expanded panel shows the filename, unknown publisher and **Run anyway**. I finish setup and launch from Start.
 
 ## SETUP
 
-I choose a library outside the installation and add privacy circles. I can download maps and optional AI separately, including NVIDIA acceleration on Windows. Offline only blocks update checks and online maps. Online tiles reveal the area in view.
+I can start with **Try a sample trip** or **Add your first trip**. New desktop libraries use `~/Pictures/Photo Atlas`. Existing libraries stay put. AI, offline maps and update checks start off.
 
-Under Settings → System check, I can allow manual update checks. **Check for updates** shows stable release notes. **Download and verify** checks SHA-256 and opens the folder. I quit before replacing the app or running setup. My library stays put.
+In Settings I can change libraries, download maps or install AI. Online maps reveal the area in view. **Offline only** disables online maps and updates. **System check** offers release notes and SHA-256 verification. I install updates myself.
 
 ## My workflow
 
-1. **New trip** imports folders, mounted cards or Mac Photos. I keep referenced drives connected. iCloud originals need internet.
-2. I attach GPX in **Manage**, choose **Analyze**, check camera clocks and review estimates. Enter confirms, M moves, S skips.
-3. I **Mark public**, inspect **Publish**, then export and replace the entire gallery. Zones exclude unlocated shots too. Rounded pins, routes, dates and scenery can reveal places. Nothing uploads automatically.
+1. **Add photos**. I pick camera and phone folders together, check dates and click Import. On Mac I can include Apple Photos. iCloud downloads need internet. I keep referenced drives connected.
+2. **Check**. Clear clock matches apply automatically. I can use **See why** or **Undo**. If unsure, I match two shots from the same moment. I confirm pins with Enter, move with M or skip with S. **More options** holds tracks, ratings and manual corrections.
+3. **Share**. I pick photos or favorites (four or five stars), set a home circle, preview and export. I replace the entire public folder. Zones exclude unlocated photos too. Rounded pins, dates and scenery can still reveal places. Nothing uploads automatically.
 
 ## Optional source setup
 
@@ -67,4 +67,4 @@ photo-atlas xmp
 photo-atlas export exports/photo-atlas
 ```
 
-I use `--library PATH` before commands to override `~/.photo-atlas`. MapLibre GL JS 6.17.0 ships locally under BSD-3-Clause.
+I use `--library PATH` before CLI commands to select my desktop library. Other commands default to `~/.photo-atlas`. MapLibre GL JS 6.17.0 ships locally under BSD-3-Clause.

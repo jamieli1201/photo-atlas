@@ -53,10 +53,10 @@ class Native:
             Menu(
                 "Library",
                 [
-                    action("New trip", "new-trip"),
+                    action("Add photos", "new-trip"),
                     action("Organize trips", "organize"),
                     action("Analyze", "analyze"),
-                    action("Publish", "publish-open"),
+                    action("Share", "publish-open"),
                     action("Settings", "settings-open"),
                     MenuAction("Quit Photo Atlas", self.window.destroy),
                 ],
@@ -71,6 +71,14 @@ class Native:
                 ],
             ),
         ]
+
+
+def initial_library(root=None, *, explicit=False):
+    """Keep previous libraries, even if the user hasn't chosen a folder in Settings."""
+    legacy = Path.home() / ".photo-atlas"
+    if explicit or (root and root != legacy.resolve()) or (legacy / "atlas.sqlite3").is_file():
+        return root or legacy
+    return Path.home() / "Pictures" / "Photo Atlas"
 
 
 def launch(root=None, *, offline=False, explicit=False, smoke=False):
@@ -97,7 +105,8 @@ def launch(root=None, *, offline=False, explicit=False, smoke=False):
             )
     native = Native()
     base = Path.home() / ".photo-atlas"
-    studio = Studio(root or base, native, None if explicit else base / "desktop.json", offline, explicit)
+    root = initial_library(root, explicit=explicit)
+    studio = Studio(root, native, None if explicit else base / "desktop.json", offline, explicit)
     httpd, url = server.make_server(studio.root, studio=studio)
     worker = Thread(target=httpd.serve_forever, daemon=True)
     worker.start()
@@ -197,6 +206,8 @@ def self_test():
             data = call("catalog")
             if len(data["items"]) != 34 or not data["packs"] or "+10806s" not in result:
                 raise RuntimeError("Demo import or clock analysis failed.")
+            if not any(g.get("automatic") and g["approved"] == 10806 for g in data["groups"]):
+                raise RuntimeError("Sample camera time was not corrected.")
             item = next(i for i in data["items"] if i["confidence"] == "Verified")
             call("review", dict(action="publish", id=item["id"], revision=data["revision"]))
             preview = run("preview", routes=False)

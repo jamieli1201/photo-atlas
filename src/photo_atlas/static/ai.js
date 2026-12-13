@@ -56,7 +56,7 @@ async function searchPhotos(body, label) {
     if (body.like) el("query").value = "";
     applyFilters();
   } catch (error) {
-    if (ticket === requestNumber) el("ai-error").textContent = error.message;
+    if (ticket === requestNumber) el("ai-error").textContent = plainWords(error.message);
   } finally {
     if (ticket === requestNumber) {
       el("search").disabled = !canSearch;
@@ -79,7 +79,7 @@ async function updateIndex(action) {
     if (indexRunning) {
       el("progress").max = Math.max(1, state.total);
       el("progress").value = state.done;
-      el("ai-state").textContent = [state.phase, state.done + " / " + state.total,
+      el("ai-state").textContent = [plainWords(state.phase), state.done + " / " + state.total,
         state.device?.toUpperCase()].filter(Boolean).join(" · ");
       button.textContent = "Pause";
       polling = setTimeout(() => updateIndex(), 800);
@@ -87,7 +87,7 @@ async function updateIndex(action) {
       el("ai-state").textContent = state.indexed + " / " + state.eligible + " indexed";
       button.textContent = state.phase === "Paused" ? "Resume" :
         state.indexed ? "Update index" : "Index photos";
-      if (state.phase.startsWith("Index failed")) el("ai-error").textContent = state.phase;
+      if (state.phase.startsWith("Index failed")) el("ai-error").textContent = plainWords(state.phase);
       if (refresh) {
         const response = await fetch("./catalog");
         if (!response.ok) throw new Error("Reload the catalog to see new matches.");
@@ -96,7 +96,7 @@ async function updateIndex(action) {
       }
     }
   } catch (error) {
-    el("ai-error").textContent = error.message;
+    el("ai-error").textContent = plainWords(error.message);
     if (indexRunning) polling = setTimeout(() => updateIndex(), 2500);
   } finally {
     button.disabled = false;
@@ -139,7 +139,7 @@ function setupAI() {
 
 function strength(hit) {
   const label = hit.dismissed ? "Ignored" : !hit.distinctive ? "Generic or uncertain scene" :
-    hit.strong ? "Strong geometry" : "Limited geometry";
+    hit.strong ? "Strong match" : "Limited match";
   return label + " · " + hit.inliers + "/" + hit.pairs + " points agree · similarity " +
     hit.similarity.toFixed(2);
 }
@@ -185,7 +185,7 @@ function showVisual(item, keep) {
   let i = Math.max(0, hits.findIndex(hit => hit.id === keep));
   function render() {
     const hit = hits[i];
-    el("match-note").textContent = item.visual_note || "";
+    el("match-note").textContent = plainWords(item.visual_note);
     el("candidate").src = thumbnail(item);
     el("reference").src = thumbnail(hit);
     el("candidate").alt = item.name;

@@ -304,7 +304,9 @@ def ingest(root, rows, groups, *, apple=None, offline=False, refresh=False, copy
         progress("Reading Apple Photos")
         selected = apple_selection(photos_db(), **apple)
         if not selected:
-            raise ValueError("No matching photos. Check the album or dates. Completed imports are safe.")
+            if not rows:
+                raise ValueError("No matching photos. Check the album or dates.")
+            counts["matching iPhone photos"] = 0
         for i, photo in enumerate(selected):
             progress(
                 "Downloading iCloud originals" if not photo.path else "Copying Photos originals",
@@ -365,6 +367,7 @@ def edit(root, operation, source, *, name="", target=None, at=None):
             )
             db.execute("DELETE FROM tracks WHERE trip=?", (source,))
             db.execute("DELETE FROM clocks WHERE trip IN (?,?)", (target, source))
+            db.execute("DELETE FROM clock_decisions WHERE trip IN (?,?)", (target, source))
             if source != 1:
                 db.execute("DELETE FROM trips WHERE id=?", (source,))
             else:

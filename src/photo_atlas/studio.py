@@ -118,6 +118,20 @@ def check(root):
     return dict(lines=lines, fix=not (ready and cached))
 
 
+def photos_access():
+    """Check an existing grant without opening Photos or requesting access."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        import Photos
+        status = Photos.PHPhotoLibrary.authorizationStatus()
+        return status == Photos.PHAuthorizationStatusAuthorized or status == getattr(
+            Photos, "PHAuthorizationStatusLimited", -1
+        )
+    except Exception:
+        return False
+
+
 class Studio:
     def __init__(self, root, native, preferences=None, offline=False, explicit=False):
         self.native = native
@@ -145,7 +159,7 @@ class Studio:
         self.release = None
         self.saved_offline = config.get("offline", False)
         self.offline = offline or self.saved_offline
-        self.enabled = config.get("enabled", model.available())
+        self.enabled = config.get("enabled", False)
         self.home = root.resolve()
         self.activate(self.home)
 
@@ -156,6 +170,7 @@ class Studio:
         self.invalidate()
         self.root = root
         self.rows = []
+        self.recent = []
         self.scan_id = None
         self.selected.clear()
         self.refresh()
@@ -205,6 +220,7 @@ class Studio:
             grid, zones, error = 1, [], "Cannot read privacy settings. " + str(exc)
         return dict(
             welcome=self.welcome,
+            recent=self.recent,
             version=__version__,
             updates=self.allow_updates,
             root=str(self.root),
@@ -275,7 +291,15 @@ class Studio:
                 self.sample = False
                 self.activate(path.resolve())
                 self.home = self.root
+                self.welcome = False
                 self.remember()
+                return self.info()
+            if action == "share-privacy":
+                grid, current = privacy(self.root)
+                if current != request.get("previous"):
+                    raise ValueError("Privacy circles changed. Reload before continuing.")
+                save_privacy(self.root, grid, request["zones"])
+                self.invalidate()
                 return self.info()
             if action == "settings":
                 if privacy(self.root) != (request["grid"], request["zones"]):
@@ -323,6 +347,7 @@ class Studio:
                 "xmp": "Sidecars",
                 "check-update": "Updates",
                 "download-update": "Update download",
+                "select-public": "Saving your picks",
                 "preview": "Public preview",
                 "export": "Export",
             }
@@ -339,7 +364,7 @@ class Studio:
                     raise ValueError("Check for updates again.")
             if self.offline and action in ("download", "regions", "ai"):
                 raise ValueError("Turn off Offline only in Settings to download files.")
-            if action in ("import", "edit", "tracks", "index", "demo", "preview"):
+            if action in ("import", "edit", "tracks", "index", "demo", "preview", "select-public"):
                 self.invalidate()
             self.job = Job(action, lambda: self.work(action, request))
             return dict(id=self.job.snapshot()["id"], title=names[action])
@@ -365,7 +390,7 @@ class Studio:
             rows, summary = trips.discover(root, self.paths("folder", req["keys"]))
             self.rows = rows
             self.scan_id = uuid4().hex
-            return dict(summary, scan=self.scan_id)
+            return dict(summary, scan=self.scan_id, photosAccess=photos_access())
         if action == "import":
             scan = req.get("scan")
             if scan and scan != getattr(self, "scan_id", None):
@@ -373,7 +398,7 @@ class Studio:
             rows = self.rows if scan else []
             if not rows and not req.get("apple"):
                 raise ValueError("Choose a folder or Apple Photos.")
-            return trips.ingest(
+            report = trips.ingest(
                 root,
                 rows,
                 req["groups"],
@@ -382,6 +407,10 @@ class Studio:
                 refresh=bool(req.get("refresh")),
                 copy=bool(req.get("copy")),
             )
+            self.recent = library.check_import(root, [g["name"] for g in req["groups"]])
+            self.welcome = False
+            self.remember()
+            return report
         if action == "albums":
             return sorted(set(trips.photos_db().albums))
         if action == "edit":
@@ -463,7 +492,12 @@ class Studio:
             demo.offline(db)
             self.activate(db)
             self.sample = True
-            return "Demo ready."
+            self.recent = library.check_import(db, ["Demo trip", "Autumn return"])
+            self.welcome = False
+            self.remember()
+            return "Sample trip imported."
+        if action == "select-public":
+            return library.select_public(root, req["ids"], req["revision"])
         if action == "preview":
             return self.prepare(bool(req.get("routes")))
         if action == "export":
