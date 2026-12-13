@@ -355,10 +355,15 @@ def edit(root, operation, source, *, name="", target=None, at=None):
             if at not in ids[1:]:
                 raise ValueError("Choose the first photo of the second trip.")
             key = db.execute("INSERT INTO trips(key,label) VALUES(?,?)", ("name:" + name, name)).lastrowid
+            db.execute("INSERT OR IGNORE INTO automatic_trips SELECT ? FROM automatic_trips WHERE trip=?",
+                       (key, source))
             db.executemany(
                 "UPDATE membership SET trip=? WHERE media_id=?", ((key, i) for i in ids[ids.index(at) :])
             )
         elif operation == "merge" and target in trips and target != source:
+            db.execute("INSERT OR IGNORE INTO automatic_trips SELECT ? FROM automatic_trips WHERE trip=?",
+                       (target, source))
+            db.execute("DELETE FROM automatic_trips WHERE trip=?", (source,))
             db.execute("UPDATE membership SET trip=? WHERE trip=?", (target, source))
             db.execute(
                 """INSERT OR IGNORE INTO tracks SELECT ?,digest,name,zone,segments FROM tracks

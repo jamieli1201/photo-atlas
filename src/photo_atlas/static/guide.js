@@ -1,7 +1,7 @@
 "use strict";
 
 // Keep the desktop guide on top of the same catalog and review operations as the CLI.
-let reviewTrips = null, checkIds = null, picks, shareRows;
+let reviewTrips = null, checkIds = null, picks, shareRows, unplacedOnly = false;
 const checking = () => Boolean(desktop && el("scope").value === "review");
 const stageNames = ["Add photos", "Check", "Save"];
 const stepButtons = ["new-trip", "queue-open", "save-open"];
@@ -18,9 +18,9 @@ function plainWords(text) {
 function locationReason(item) {
   const text = plainWords(item.reason);
   if (!checking() || document.body.classList.contains("advanced") || item.conflict || item.track_warning) return text;
-  const radius = item.radius ? " · estimated radius " + item.radius + " m" : "";
-  if (item.gpx) return "Matched your recorded route" + radius;
-  if (text.includes(" → ")) return "Estimated between two GPS photos" + radius;
+  if (item.gpx) return "Matched your recorded route";
+  if (text.startsWith("Nearest location")) return "Used the nearest recorded location";
+  if (text.includes(" → ")) return "Estimated between two recorded locations";
   return text.replace("No bracketing GPS photos","No GPS photos on both sides of this time")
     .replace("Implausible travel speed","The locations are too far apart for the time between photos");
 }
@@ -72,7 +72,7 @@ function clockSummary(group) {
   if (time === 0) return "Your " + name + "’s clock was already on time.";
   const units = [[Math.floor(time/3600),"hour"],[Math.floor(time/60)%60,"minute"],[time%60,"second"]];
   const duration = units.filter(([n]) => n).map(([n,u]) => n+" "+u+(n===1?"":"s")).join(" ");
-  const approximate = group.timing_margin ? "about " : "";
+  const approximate = group.timing_margin || group.approximate ? "about " : "";
   return "Your " + name + "’s clock was " + approximate + duration +
     (group.approved > 0 ? " ahead." : " behind.") + " Fixed.";
 }
@@ -98,10 +98,22 @@ function clockBanners() {
       } else if (group.approved === null) {
         const match = !group.declined && canPair(group);
         const text = group.declined ? "Clock correction removed for " + group.camera + "." :
-          match ? "Can you match a phone photo to one from " + group.camera + "?" :
-          "Add phone photos to this trip or enter the time difference for " + group.camera + ".";
+          "Using " + group.camera + "’s recorded time.";
         row.append(make("span",text), make("button",match ? "Match photos" : "Check clock",()=>openClock(group)));
       } else continue;
+      host.append(row);
+    }
+    const missing = items.filter(p=>!located(p) && (!reviewTrips || reviewTrips.has(p.trip)) &&
+      (!el("trip").value || String(p.trip) === el("trip").value));
+    if (missing.length || unplacedOnly) {
+      const row = make("div","");
+      const dated = missing.filter(p=>p.taken).length;
+      if (dated) row.append(make("span",dated + " · Couldn't place (no phone photo within 1.5 hours)"));
+      if (missing.length > dated) row.append(make("span",(missing.length-dated) + " without a capture time"));
+      row.append(make("button",unplacedOnly ? "Show all pins" : "Show unplaced photos",()=>{
+        unplacedOnly = !unplacedOnly;
+        applyFilters();
+      }));
       host.append(row);
     }
   }
@@ -115,7 +127,7 @@ function showCheckPhoto(item) {
   el("right-pin").title = hasPin ? "Confirm this location" : "Move the pin first or skip this photo";
   el("pin-actions").hidden = !item;
   el("purpose").textContent = !item ? "Choose Save to write locations or return to your photos." :
-    hasPin ? "Check the pin against this photo, move it or skip ahead." :
+    hasPin ? "Save now or check individual pins." :
     "No location yet. Move the pin to where you took this photo or skip it.";
   if (hasPin) focusEstimate(item);
   if (item && !desktop.remember && !desktop.demo && desktop.cursor !== item.id) {
@@ -128,6 +140,7 @@ function refreshGuide(review) {
   document.body.classList.toggle("checking", review);
   stage(2);
   if (!review) {
+    unplacedOnly = false;
     checkIds = reviewTrips = null;
     el("purpose").textContent = "Choose a photo to see where it was taken.";
   } else {
@@ -153,12 +166,6 @@ function beginCheck(recent=false) {
   applyFilters();
   const prior = recent ? strip.findIndex(p=>p.id===cursor) : -1;
   if (prior > 0) choose(prior);
-  if (recent) {
-    const uncertain = groups.find(g => (!reviewTrips || reviewTrips.has(g.trip)) &&
-      g.approved === null && !g.declined && (!g.clear || g.proposal === null) &&
-      canPair(g));
-    if (uncertain) openClock(uncertain);
-  }
 }
 
 function importFinished(result) {

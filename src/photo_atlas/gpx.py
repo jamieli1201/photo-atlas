@@ -41,7 +41,7 @@ def zone_text(zone):
     return f"UTC{'+' if zone >= 0 else '-'}{abs(zone)//3600:02}:{abs(zone)//60%60:02}"
 
 
-def parse(data):
+def parse(data, *, sparse=False):
     if len(data) > 64_000_000:
         raise ValueError("Split GPX files over 64 MB by day.")
     try:
@@ -88,6 +88,10 @@ def parse(data):
             if not run:
                 parts.append(run)
             run.append(point)
+    # Preserve isolated observations for interpolation, but never join a
+    # recording gap into a solid route or call a lone fix a recorded track.
+    if sparse and parts:
+        return parts
     segments = [p for p in parts if len(p) >= 2]
     if not segments:
         raise ValueError("No continuous timed GPX track. Use points with UTC offsets, at most 5 minutes apart.")
@@ -121,11 +125,12 @@ def ingest(root, paths, trip=None, offset=None, *, clear=False):
                 raise ValueError("Specify the trip's local time, e.g. --offset=-07:00 or --offset=Z.")
             offset = offsets.pop()
         zone = zone_seconds(offset)
+        sparse = bool(db.execute("SELECT 1 FROM automatic_trips WHERE trip=?", (key,)).fetchone())
         points = 0
         for path in paths:
             path = path.expanduser()
             with path.open("rb") as stream:
-                parts = parse(stream.read(64_000_001))
+                parts = parse(stream.read(64_000_001), sparse=sparse)
             record = json.dumps(parts, separators=(",", ":"))
             digest = sha256(record.encode()).hexdigest()
             db.execute("INSERT OR REPLACE INTO tracks VALUES (?,?,?,?,?)",
@@ -145,7 +150,7 @@ def load(db, revision):
     return by_trip
 
 
-def locate(rows, tracks, approvals, approximate, groups):
+def locate(rows, tracks, approvals, approximate, groups, *, automatic=False):
     """Apply a unique track fix after V2 correction but before visual scoring."""
     if not tracks:
         return
@@ -155,10 +160,10 @@ def locate(rows, tracks, approvals, approximate, groups):
         if item["confidence"] == "Verified" or not item["taken"]:
             continue
         key = item["trip"], item["camera"]
-        if key in approximate:
+        if key in approximate and not automatic:
             continue
         zone = None
-        if key not in approvals:
+        if key not in approvals and not automatic:
             if item["camera"] in proposed or not item["offset"]:
                 continue
             try:
@@ -170,6 +175,8 @@ def locate(rows, tracks, approvals, approximate, groups):
     times = [c[0] for c in candidates]
     hits = {}
     for run, name, zone in tracks:
+        if len(run) < 2:
+            continue
         start = bisect_left(times, run[0]["t"])
         end = bisect_right(times, run[-1]["t"])
         if start == end:

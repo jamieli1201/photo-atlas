@@ -499,7 +499,7 @@ class Studio:
         if action == "albums":
             return sorted(set(trips.photos_db().albums))
         if action == "edit":
-            return trips.edit(
+            result = trips.edit(
                 root,
                 req["operation"],
                 req["source"],
@@ -507,6 +507,9 @@ class Studio:
                 target=req.get("target"),
                 at=req.get("at"),
             )
+            if req["operation"] in ("merge", "split"):
+                library.check_import(root, None)
+            return result
         if action == "tracks":
             return gpx.ingest(
                 root,
@@ -550,6 +553,7 @@ class Studio:
                 intelligence.index(root, service.net, progress)
             finally:
                 service.lock.release()
+            library.check_import(root, None)
             return "Photo search updated."
         if action == "regions":
             self.regions = packs.regions()

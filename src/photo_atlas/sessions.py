@@ -130,7 +130,7 @@ class Trips:
         if self.resume or app.sample or not app.sources["folders"]:
             raise ValueError("Add the original trip folder to save photo files.")
         data = saving.plan(app.root, app.sources, clock=req.get("clock") is True,
-                           estimates=req.get("estimates") is True)
+                           estimates=req.get("estimates", True) is True)
         self.plan = dict(data, token=uuid4().hex)
         return dict(token=self.plan["token"], count=len(data["entries"]),
                     clock=sum(bool(p["time"]) for p in data["entries"]))

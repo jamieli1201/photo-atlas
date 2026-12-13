@@ -51,6 +51,7 @@ def main(argv=None):
     ingest = commands.add_parser("import", help="scan a folder recursively")
     ingest.add_argument("folder", type=Path)
     ingest.add_argument("--trip", help="group phone and camera folders under one trip name")
+    ingest.add_argument("--auto", action="store_true", help="use desktop clock fixes and best-guess locations")
     ingest.add_argument("--gpx", nargs="+", type=Path, help="attach timed tracks after importing")
     ingest.add_argument("--offset", help="local UTC offset for GPX, e.g. --offset=-07:00")
     ingest.add_argument("--refresh", action="store_true", help="also re-read unchanged files")
@@ -95,6 +96,7 @@ def main(argv=None):
             return
         if args.command == "index":
             run_index(root, root)
+            library.check_import(root, None)
             return
         if sample:
             cache = root
@@ -125,6 +127,8 @@ def main(argv=None):
             counts = library.import_files(root, library.scan(folder, root), args.refresh,
                                           folder=folder, trip=trip)
             print(", ".join(f"{count} {label}" for label, count in counts.items()) or "No supported media.")
+            if args.auto:
+                library.check_import(root, [trip] if trip else [], folder=None if trip else folder)
             if args.gpx:
                 print(gpx.ingest(root, args.gpx, trip or folder.name, args.offset))
         elif args.command == "gpx":

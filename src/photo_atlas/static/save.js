@@ -42,6 +42,14 @@ async function showSave() {
   el("copy-name").textContent = "New folder" + (desktop.folders.length>1?"s":"") + " · " +
     desktop.folders.map(p=>p.split(/[\\/]/).pop()+" (with locations)").join(", ") +
     ". Keep the original folder to undo changes in the copy.";
+  // If the scopes differ, include the best guesses by default. Never undo
+  // the user's narrower choice when reopening Save in this session.
+  const scope = el("save-scope");
+  if (!scope.dataset.chosen) {
+    const weak = items.some(p => p.automatic_locations && located(p) &&
+      (p.confidence === "Low" || p.confidence === "Moderate"));
+    scope.value = weak ? "all" : "likely";
+  }
   await countChanges();
 }
 
@@ -101,7 +109,11 @@ function bindSave() {
   handle("undo-save",()=>askBeforeEdit(true));
   handle("last-undo",()=>askBeforeEdit(true));
   handle("show-log",()=>command("show-log"));
-  el("fix-times").onchange = el("save-scope").onchange = guard(countChanges);
+  el("fix-times").onchange = guard(countChanges);
+  el("save-scope").onchange = guard(async()=>{
+    el("save-scope").dataset.chosen = "yes";
+    await countChanges();
+  });
   handle("save-key",async()=>{
     const key = el("sat-key").value.trim();
     if (!key) throw new Error("Paste your MapTiler key first.");

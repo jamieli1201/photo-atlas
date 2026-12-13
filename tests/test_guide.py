@@ -1,4 +1,5 @@
 """End-to-end desktop tests with generated originals and temporary libraries."""
+import csv
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -38,6 +39,21 @@ def test_natural_yosemite_day(tmp_path, monkeypatch, seed):
     assert sum(p["lat"] is not None for p in sony) > len(sony) / 2
     sunrise = [p for p in sony if p["taken"].startswith("2026-06-15")]
     assert len(sunrise) == 4 and all(p["confidence"] == "Unknown" for p in sunrise)
+    # Evaluate against the independent stop coordinates, not just a pin count.
+    with (source / "answer-key.csv").open(encoding="utf8") as stream:
+        key = {row["sony_file"]: row for row in csv.DictReader(stream)}
+    errors = []
+    for p in sony:
+        row = key[p["name"]]
+        if not row["true_lat"]:
+            assert p["reason"] == recovery.UNPLACED and p["lat"] is None
+            continue
+        assert p["lat"] is not None and p["radius"] > 0
+        truth = dict(lat=float(row["true_lat"]), lon=float(row["true_lon"]))
+        errors.append(recovery.distance(p, truth))
+    assert len(errors) == len(key) - len(sunrise)
+    assert sorted(errors)[int(.9 * len(errors))] < 80
+    assert max(errors) < 300
     assert all(sha256(p.read_bytes()).digest() == digest for p, digest in originals.items())
 
 

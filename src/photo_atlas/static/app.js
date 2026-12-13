@@ -141,7 +141,7 @@ function applyFilters() {
     if (scope === "visual") return !!item.visual?.length;
     if (scope === "conflict") return !!item.conflict;
     if (scope === "review") return item.confidence !== "Verified" &&
-      (!desktop || !reviewTrips || reviewTrips.has(item.trip));
+      (!desktop || ((!reviewTrips || reviewTrips.has(item.trip)) && (!unplacedOnly || !located(item))));
     if (scope === "public") return item.public;
     if (scope === "gps") return located(item);
     if (scope === "missing") return !located(item);
@@ -181,7 +181,7 @@ function loadReview(data) {
   const pending = groups.filter(group => group.approved === null).length;
   el("status").textContent = items.length
     ? items.length + " items · " + items.filter(item => item.public).length + " on website map · " + items.filter(located).length + " mapped · " +
-      items.filter(item => item.confidence !== "Verified").length + " need review · Reader: " + reader
+      items.filter(item => !located(item)).length + " unplaced · Reader: " + reader
     : "No items yet. Run photo-atlas import with your folder path, then reload.";
   el("clocks").hidden = !groups.length || Boolean(desktop && panel.dataset.screen !== "clocks");
   el("clock-count").textContent = pending ? pending + " to review" : "Approved";
@@ -303,8 +303,7 @@ function showClock() {
   el("revoke").hidden = !applied;
   const notes = [group.photos + " photos", group.anchors + " GPS photos"];
   if (applied) notes.push("Approved " + clockText(group.approved));
-  if (group.approximate) notes.push("Approximate · check each pin");
-  if (group.timing_margin) notes.push("Approximate time · check each pin");
+  if (group.approximate || group.timing_margin) notes.push("Approximate camera time");
   if (!applied && group.proposal === null) {
     notes.push(group.visual_warning || "No reliable time match");
   } else if (!group.selected_pair && group.proposal !== null) {
@@ -370,9 +369,14 @@ async function persist(request) {
       el("message").textContent = plainWords(result.error || "Could not save. Reload to try again.");
       return;
     }
+    // Undo re-evaluates the recorded times. Surface the first pin this
+    // correction actually lost, even if the previous pin is still in range.
+    const affected = checking() && request.action === "revoke" ?
+      new Set(strip.filter(p=>p.trip===request.trip && p.camera===request.camera && located(p)).map(p=>p.id)) : null;
     loadReview(result);
     applyFilters();
-    const index = strip.findIndex(item => item.id === last);
+    const lost = affected && strip.find(p=>affected.has(p.id) && !located(p));
+    const index = strip.findIndex(item => item.id === (lost?.id ?? last));
     if (index >= 0) choose(index, false);
     else if (desktop && strip.length) choose(Math.min(prior,strip.length-1), false);
     el("message").textContent = desktop && checking() && !panel.open ? "" : "Saved in this review.";

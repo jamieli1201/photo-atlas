@@ -278,18 +278,15 @@ def build(db, stage, step, zones, routes=False):
         "SELECT id,path,lat,lon,digest FROM media JOIN public_photos ON media_id=id WHERE kind='photo'")}
     photos = []
     skipped = blocked = total = 0
-    # Keep the public map independent of AI-only pins. In an indexed library,
-    # also use strong visual evidence to withhold potential zone conflicts.
+    # Automatic trips use the same pins as the viewer. Even in manual
+    # trips, check strong visual evidence for possible zone conflicts.
     from . import visual
-    snapshot = recovery.snapshot(db, library.PUBLIC_COLUMNS, use_visual=False)
+    snapshot = recovery.snapshot(db, library.PUBLIC_COLUMNS, use_visual=False, zone_checks=bool(zones))
     timeline = snapshot["items"]
     written = []
     seen = {}
     withheld = set()
     duplicates = 0
-    if zones:
-        fixes = {i["id"]: (i["lat"], i["lon"]) for i in timeline if i["manual"]}
-        visual.attach(db, {0: timeline}, fixes, hashlib.sha256())
     for item in timeline:
         original = originals.get(item["id"])
         if original is None:
@@ -299,7 +296,11 @@ def build(db, stage, step, zones, routes=False):
         risky = (item["confidence"] != "Verified" and
                  any(recovery.distance(h, z) <= z["radius_m"] + 600
                      for h in visual.usable(item) for z in zones))
-        restricted = risky or excluded(item, original, pin, zones)
+        # A visual refinement must not move a time-based estimate out of a
+        # protected area and make a previously hidden photo publishable.
+        prior = item.get("time_estimate")
+        restricted = (risky or excluded(item, original, pin, zones)
+                      or (prior is not None and excluded(prior, original, rounded(prior, step), zones)))
         try:
             fields, exif = details(item)
             jpg, content = render(original, exif)

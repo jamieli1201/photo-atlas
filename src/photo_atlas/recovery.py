@@ -12,7 +12,9 @@ from . import visual
 EPOCH = datetime(1970, 1, 1)
 MAX_OFFSET = 26 * 3600
 MAX_GAP = 1200
-MAX_SPEED = 50  # metres/second
+MAX_SPEED = 50  # metres/second, a reliability check, not a cutoff in automatic trips
+EDGE_SECONDS = 90 * 60
+UNPLACED = "Couldn't place (no phone photo within 1.5 hours)"
 
 
 class StaleReview(ValueError):
@@ -108,7 +110,7 @@ def _consensus(votes, minimum):
     return sorted(winner.values(), key=lambda p: p[1])
 
 
-def _bursts(shots, anchors, hint):
+def _bursts(shots, anchors, hint, *, sparse=False):
     refs = [(t, stop) for stop in anchors for t in stop.bursts]
     times = [t for t, _ in refs]
     votes = defaultdict(lambda: defaultdict(dict))
@@ -122,12 +124,22 @@ def _bursts(shots, anchors, hint):
                 if abs(delta - zone) <= FINE and (hint is None or hint == zone):
                     votes[zone][delta].setdefault((stop, anchor),
                         (delta, t, stop.photos[t], anchor.photos[ref]))
-    matches = _consensus(votes, 3)
+    matches = _consensus(votes, 2 if sparse else 3)
     if not matches:
         return None
     count = len(matches)
     span = matches[-1][1] - matches[0][1]
     offset = round(median(p[0] for p in matches))
+    if sparse:
+        # Two entire stops can establish a clock on a short outing. Do not
+        # cherry-pick two coincidences from a longer, conflicting schedule.
+        if count != 2 or abs(matches[0][0] - matches[1][0]) > 5:
+            return None
+        # Two regularly spaced solo shots on a round quarter-hour can just
+        # as easily be two midpoints. Require more support in that case.
+        if (offset and offset % ZONE == 0 and span % ZONE == 0
+                and all(len(s.photos) == 1 for s in shots + anchors)):
+            return None
     origin = matches[0][1]
     slope = 0.0
     # Estimate gradual drift only with a long baseline and a consistent trend.
@@ -175,7 +187,7 @@ def _refine(pairs, shift):
     return _consensus(votes, 2)
 
 
-def _session_match(shots, anchors, hint):
+def _session_match(shots, anchors, hint, *, sparse=False):
     # Only consider windows whose midpoints can agree within half a zone
     # step. Never treat several isolated, disjoint bursts as a long session.
     times = [s.middle for s in anchors]
@@ -243,7 +255,15 @@ def _session_match(shots, anchors, hint):
     if winner is None:
         return None
     best, _, zone, shift, pairs, strong = winner
-    if len(strong) < 3 or best < 2.5:
+    if sparse:
+        # With only two visits, require two sustained, closely centred
+        # overlaps at the same zone, without sliding an isolated shot.
+        if (len(strong) != 2 or best < 2.25 or
+                any(min(a.end-a.start, b.end-b.start) < 120 or
+                    abs(a.middle - b.middle - zone) > SEARCH or
+                    not (hit := _overlap(a, b, zone)) or hit[1] < .75 for a, b in pairs)):
+            return None
+    elif len(strong) < 3 or best < 2.5:
         return None
     # A broad, well-centred consensus is stronger than a few overlaps
     # at the edges of otherwise unrelated shooting schedules.
@@ -277,15 +297,26 @@ def _session_match(shots, anchors, hint):
             "evidence": evidence[:5] + (evidence[-1:] if len(evidence) > 5 else [])}
 
 
-def detect(camera, phone, hint=None):
+def detect(camera, phone, hint=None, *, automatic=False):
     """Try precise bursts first, then compare the time spent at each stop."""
     shots = sessions(camera)
-    if len(shots) < 3:
+    if len(shots) < 2 or (len(shots) == 2 and not automatic):
         return None
     # Never manufacture a long phone session from shots on different devices.
     devices = defaultdict(list)
     for item in phone:
         devices[item.get("camera")].append(item)
+    if len(shots) == 2:
+        if len(devices) != 1:
+            return None
+        refs = sessions(phone, reference=True)
+        if len(refs) != 2:
+            return None
+        result = _bursts(shots, refs, hint, sparse=True)
+        if result:
+            result["method"] = "two_stops"
+            return result
+        return _session_match(shots, refs, hint, sparse=True)
     references = [stops for rows in devices.values() if len(stops := sessions(rows, reference=True)) >= 3]
     for detector in (_bursts, _session_match):
         results = [r for refs in references if (r := detector(shots, refs, hint))]
@@ -319,21 +350,123 @@ def allow_for_timing(item, speed):
 class Track:
     """Time-indexed, original GPS anchors for just one trip."""
 
-    def __init__(self, rows):
+    @classmethod
+    def for_trip(cls, rows, parts):
+        """One continuous time axis. Never propagate a guess into the next guess."""
+        # Only recorded GPS can extend the time window. Confirming a camera
+        # guess near an edge must not enable another 90 minutes of guesses.
+        refs = [p for p in rows if p["confidence"] == "Verified" and p.get("clock_reference")
+                and p["taken"] and p["kind"] == "photo"]
+        phones = [p for p in refs if is_phone(p)]
+        # Track samples are already in local wall time. Keep their timestamps
+        # even in recording gaps, without fabricating a recorded route.
+        for run, name, _ in parts:
+            refs.extend(dict(p, name=name) for p in run)
+        track = cls(refs, automatic=True)
+        track._find_stays(rows, phones)
+        return track
+
+    def _find_stays(self, rows, phones):
+        # A stationary phone and a continuing camera sequence are independent
+        # evidence for a stop. Never infer an extended stop from two endpoints.
+        from .explorer import MIN_STOP, STOP_RADIUS
+        devices = defaultdict(list)
+        for p in phones:
+            devices[p["camera"]].append(p)
+        for group in devices.values():
+            for stop in sessions(group, reference=True):
+                if len(stop.photos) < 3 or stop.end - stop.start < MIN_STOP:
+                    continue
+                if all(distance(stop.photos[stop.start], p) <= STOP_RADIUS for p in stop.photos.values()):
+                    self.stops.update((stop.start, stop.end))
+        if not self.stops:
+            return
+        cameras = defaultdict(list)
+        for p in rows:
+            if p["kind"] == "photo" and p["camera"] and p["confidence"] != "Verified":
+                cameras[p["camera"]].append(p)
+        for camera, shots in cameras.items():
+            for stop in sessions(shots):
+                if len(stop.photos) >= 3:
+                    for t in stop.photos:
+                        self.shooting[camera, t] = (stop.start, stop.end)
+
+    def __init__(self, rows, *, automatic=False):
+        self.automatic = automatic
         self.times = []
         self.points = []
+        self.conflicts = {}
+        self.stops = set()
+        self.shooting = {}
+
+        def stamp(row):
+            return row["t"] if "t" in row else seconds(row)
+        # Place a recorded track first on ties. Keep input order for phone ties.
+        if automatic:
+            rows = sorted(rows, key=lambda r: (stamp(r), "t" not in r))
         for row in rows:
-            t = seconds(row)
+            t = stamp(row)
             if self.times and self.times[-1] == t:
                 if self.points[-1] and distance(row, self.points[-1]) > 50:
-                    self.points[-1] = None  # conflicting records block both adjacent segments
+                    if automatic:
+                        self.conflicts[t] = max(self.conflicts.get(t, 0), math.ceil(distance(row, self.points[-1])))
+                    else:
+                        self.points[-1] = None  # strict mode blocks both adjacent segments
             else:
                 self.times.append(t)
                 self.points.append(row)
 
+        if automatic:
+            self._skip_spikes()
+
+    def _skip_spikes(self):
+        # A short, implausible out-and-back is probably a bad GPS fix. Require
+        # two fast legs, a credible shortcut and a large detour. A single fast
+        # leg or sustained high speed (e.g. a train) never removes a sample.
+        skip = set()
+        for i in range(1, len(self.times)-1):
+            t = self.times[i]
+            left, right = t-self.times[i-1], self.times[i+1]-t
+            if max(left, right) > 300 or i-1 in skip:
+                continue
+            a, b, c = self.points[i-1:i+2]
+            out = distance(a, b)
+            if out <= MAX_SPEED * left + 50:
+                continue
+            back = distance(b, c)
+            if back <= MAX_SPEED * right + 50:
+                continue
+            direct = distance(a, c)
+            if direct <= MAX_SPEED * (left+right) + 50 and out+back > max(500, 4 * direct):
+                skip.add(i)
+        if skip:
+            self.times = [t for i, t in enumerate(self.times) if i not in skip]
+            self.points = [p for i, p in enumerate(self.points) if i not in skip]
+
+    def _edge(self, item, t):
+        i = 0 if self.times and t < self.times[0] else -1
+        if not self.times or abs(t - self.times[i]) > EDGE_SECONDS:
+            item.update(lat=None, lon=None, confidence="Unknown", radius=None, reason=UNPLACED)
+            return
+        point = self.points[i]
+        elapsed = abs(t - self.times[i])
+        speed = 1.5
+        if len(self.times) > 1:
+            j = 1 if i == 0 else -2
+            speed = max(speed, distance(point, self.points[j]) / abs(self.times[i]-self.times[j]))
+        item.update(lat=point["lat"], lon=point["lon"], confidence="Low",
+                    radius=math.ceil(30 + elapsed * min(speed, MAX_SPEED)),
+                    reason=f'Nearest location · {point["name"]} · {elapsed:g}s away')
+        allow_for_timing(item, min(speed, MAX_SPEED))
+
     def estimate(self, item, t):
         pos = bisect_left(self.times, t)
-        if len(self.times) < 2 or t < self.times[0] or t > self.times[-1]:
+        if self.automatic and (not self.times or t < self.times[0] or t > self.times[-1]):
+            self._edge(item, t)
+            if item.get("lat") is not None:
+                self._uncertainty(item, self.times[0 if pos == 0 else -1])
+            return
+        if not self.automatic and (len(self.times) < 2 or t < self.times[0] or t > self.times[-1]):
             item["reason"] = "No bracketing GPS photos"
             return
         if self.times[pos] == t:
@@ -343,6 +476,8 @@ class Track:
                 return
             item.update(lat=anchor["lat"], lon=anchor["lon"], radius=30,
                         confidence="High", reason="Same second as " + anchor["name"])
+            if self.automatic:
+                self._uncertainty(item, t)
             if item.get("timing_margin"):
                 speeds = [distance(anchor, self.points[i]) / abs(self.times[i] - t)
                           for i in (pos - 1, pos + 1) if 0 <= i < len(self.points) and self.points[i]]
@@ -354,7 +489,7 @@ class Track:
             return
         gap = self.times[pos] - self.times[pos - 1]
         speed = distance(a, b) / gap
-        if gap > MAX_GAP or speed > MAX_SPEED:
+        if not self.automatic and (gap > MAX_GAP or speed > MAX_SPEED):
             item["reason"] = "GPS gap over 20 min" if gap > MAX_GAP else "Implausible travel speed"
             return
         ratio = (t - self.times[pos - 1]) / gap
@@ -364,7 +499,10 @@ class Track:
         # A heuristic allowance for anchor noise, timing error and unobserved motion.
         near = gap * min(ratio, 1 - ratio)
         radius = math.ceil(20 + 5 * speed + near * max(1.5, .5 * speed))
-        if gap <= 120 and radius <= 125:
+        if speed > MAX_SPEED:
+            confidence = "Low"
+            radius = max(radius, math.ceil(distance(a, b)))
+        elif gap <= 120 and radius <= 125:
             confidence = "High"
         elif gap <= 600 and radius <= 600:
             confidence = "Moderate"
@@ -372,10 +510,57 @@ class Track:
             confidence = "Low"
         item.update(lat=lat, lon=lon, radius=radius, confidence=confidence,
                     reason=f'{a["name"]} → {b["name"]} · {gap}s · {speed:.1f} m/s')
+        if self.automatic:
+            # Extend the observed stay only near its boundary and when the
+            # remaining journey is reachable. Keep the full motion allowance.
+            span = self.shooting.get((item.get("camera"), t))
+            if span and gap > MAX_GAP and near <= min(gap / 4, MAX_GAP):
+                k = pos - 1 if ratio < .5 else pos
+                boundary = self.times[k]
+                if (boundary in self.stops and span[0] <= boundary <= span[1]
+                        and (span[1] - boundary if ratio < .5 else boundary - span[0]) <= min(gap / 4, MAX_GAP)
+                        and distance(a, b) <= (gap - near) * MAX_SPEED):
+                    stay = self.points[k]
+                    item.update(lat=stay["lat"], lon=stay["lon"], reason="Still shooting at the same stop",
+                                radius=max(radius, math.ceil(speed * near) + 30))
+            self._uncertainty(item, self.times[pos-1], self.times[pos])
         allow_for_timing(item, speed)
 
+    def _uncertainty(self, item, *times):
+        spread = max(self.conflicts.get(t, 0) for t in times)
+        if spread:
+            item.update(confidence="Low", radius=max(spread, item["radius"]),
+                        reason="Recorded locations disagree · " + item["reason"])
 
-def recover_trip(rows, approvals, fixes, approximate=(), details=None):
+    def refine(self, item):
+        """Prefer a distinctive, reachable visual match over a loose time fix."""
+        if item["confidence"] == "Verified":
+            return
+        if item["confidence"] == "Low":
+            candidate = dict(item, lat=None, lon=None)
+            visual.locate(candidate)
+            if candidate.get("visual_only") and candidate["radius"] < item["radius"]:
+                t = seconds(item)
+                pos = bisect_left(self.times, t)
+                # Allow time uncertainty and the size of the visual match,
+                # but do not teleport to an unrelated visit or a distant peak.
+                if all(distance(candidate, self.points[i]) <= candidate["radius"] + 50 +
+                       MAX_SPEED * (abs(t-self.times[i]) + item.get("timing_margin", 0))
+                       for i in (pos-1, pos) if 0 <= i < len(self.times)):
+                    item.update(candidate)
+                    item["visual_note"] = "Matched a photo near the route."
+                    return
+        visual.locate(item)
+        if item.get("visual_only"):
+            item["visual_note"] = "Location from a matching photo."
+
+
+def is_phone(p):
+    model = (p["camera"] or "").lower()
+    return any(word in model for word in ("iphone", "phone", "pixel", "galaxy", "sm-"))
+
+
+def recover_trip(rows, approvals, fixes, approximate=(), details=None, *, automatic=False):
     groups = []
     cameras = defaultdict(list)
     videos = defaultdict(list)
@@ -400,10 +585,6 @@ def recover_trip(rows, approvals, fixes, approximate=(), details=None):
 
     # Prefer identifiable phones. Other tagged cameras can act as references
     # when the catalog has no phone model, but never vote for their own clock.
-    def is_phone(p):
-        model = (p["camera"] or "").lower()
-        return any(word in model for word in ("iphone", "phone", "pixel", "galaxy", "sm-"))
-
     phones = [p for p in tagged if is_phone(p)]
     for p in phones or tagged:
         p["clock_reference"] = "phone" if phones else "gps"
@@ -420,10 +601,10 @@ def recover_trip(rows, approvals, fixes, approximate=(), details=None):
         members = shots + videos[camera]
         trip = members[0]["trip"]
         anchors = [p for p in (phones or tagged) if p["camera"] != camera]
-        track = Track(anchors)
+        track = None if automatic else Track(anchors)
         pairs = visual.clock_pairs(shots, phones) if phones and any("visual" in s for s in shots) else []
         zone = visual.hint(pairs)
-        timing = detect(shots, anchors)
+        timing = detect(shots, anchors, automatic=automatic)
         conflict = timing and zone is not None and abs(zone - timing["proposal"]) > 300
         clock = timing or (detect(shots, anchors, zone) if zone is not None else None) or {
             "proposal": None, "origin": 0, "slope": 0, "matches": 0, "evidence": []
@@ -463,6 +644,10 @@ def recover_trip(rows, approvals, fixes, approximate=(), details=None):
             if not item["manual"]:
                 if margin:
                     item["timing_margin"] = margin
+                if automatic:
+                    if clock.get("approximate"):
+                        item["timing_margin"] = 300
+                    continue  # The unified timeline uses these corrected times below.
                 track.estimate(item, corrected)
                 if clock.get("approximate") and item["lat"] is not None:
                     # Visual-only offsets carry minutes of uncertainty. Do not
@@ -472,7 +657,7 @@ def recover_trip(rows, approvals, fixes, approximate=(), details=None):
     return groups
 
 
-def snapshot(db, columns, *, use_visual=True):
+def snapshot(db, columns, *, use_visual=True, zone_checks=False):
     rows = db.execute(f"""SELECT {columns}, COALESCE(trip,1) AS trip, size, modified
                           FROM media LEFT JOIN membership ON media.id=membership.media_id
                           ORDER BY taken IS NULL, taken, name, id""")
@@ -486,7 +671,9 @@ def snapshot(db, columns, *, use_visual=True):
                db.execute("SELECT * FROM clock_details ORDER BY trip,camera")}
     decisions = {(trip, cam): auto for trip, cam, auto in
                  db.execute("SELECT * FROM clock_decisions ORDER BY trip,camera")}
-    revision = sha256(repr((approvals, sorted(approximate), details, decisions, fixes, marked)).encode())
+    automatic = {r[0] for r in db.execute("SELECT trip FROM automatic_trips")}
+    revision = sha256(repr((approvals, sorted(approximate), details, decisions, fixes, marked,
+                            sorted(automatic))).encode())
     from . import gpx, explorer
     tracks = gpx.load(db, revision)
     ratings = dict(db.execute("SELECT * FROM ratings ORDER BY media_id"))
@@ -502,22 +689,34 @@ def snapshot(db, columns, *, use_visual=True):
         by_trip[item["trip"]].append(item)
     groups = []
     items = []
-    if use_visual:
+    if use_visual or automatic or zone_checks:
         visual.attach(db, by_trip, fixes, revision)
     from .jobs import progress
     for trip, trip_rows in by_trip.items():
         progress()
-        trip_groups = recover_trip(trip_rows, approvals, fixes, approximate, details)
+        auto = trip in automatic
+        trip_groups = recover_trip(trip_rows, approvals, fixes, approximate, details, automatic=auto)
         for group in trip_groups:
             decision = decisions.get((trip, group["camera"]))
             if decision is not None:
                 group["automatic"] = bool(decision) and group["approved"] is not None
                 group["declined"] = not decision and group["approved"] is None
         groups.extend(trip_groups)
-        gpx.locate(trip_rows, tracks.get(trip), approvals, approximate, trip_groups)
+        parts = tracks.get(trip, [])
+        gpx.locate(trip_rows, parts, approvals, approximate, trip_groups, automatic=auto)
+        timeline = Track.for_trip(trip_rows, parts) if auto else None
         for item in trip_rows:
-            if not item.get("gpx"):
-                visual.locate(item)
+            if auto:
+                item["automatic_locations"] = True
+                if item["lat"] is None and item["taken"]:
+                    timeline.estimate(item, seconds(item))
+            if not item.get("gpx") and (use_visual or auto):
+                if auto and item.get("visual"):
+                    if zone_checks and item["lat"] is not None and item["confidence"] != "Verified":
+                        item["time_estimate"] = {k: item[k] for k in ("lat", "lon", "radius")}
+                    timeline.refine(item)
+                else:
+                    visual.locate(item)
             if item.get("track_warning"):
                 item["reason"] += " · " + item["track_warning"]
         items.extend(trip_rows)
@@ -569,6 +768,8 @@ def approve_clock(db, key, group, value):
     if ((group.get("coarse") and value == group["proposal"]) or
             (group.get("approximate") and value == group["approved"])):
         db.execute("INSERT INTO approximate_clocks VALUES (?,?)", key)
+    elif group.get("method") == "two_stops" and value == group["proposal"]:
+        db.execute("INSERT INTO clock_details VALUES (?,?,?,NULL,NULL)", (*key, WINDOW))
     elif group.get("method") == "sessions" and value == group["proposal"]:
         margin = FINE if group["refined"] else SEARCH
         db.execute("INSERT INTO clock_details VALUES (?,?,?,NULL,NULL)", (*key, margin))

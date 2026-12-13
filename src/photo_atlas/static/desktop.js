@@ -146,7 +146,7 @@ function refreshDesktop() {
     if (b.id === active) b.setAttribute("aria-current","page");
     else b.removeAttribute("aria-current");
   }
-  el("section-name").textContent = review ? "Needs review" : active === "public-open" ? "Website picks" :
+  el("section-name").textContent = review ? (unplacedOnly ? "Unplaced photos" : "Check pins") : active === "public-open" ? "Website picks" :
     active === "search-open" ? "Search results" : el("trip").value ? el("trip").selectedOptions[0].text : "Trips";
   el("pending").textContent = items.filter(p => p.confidence !== "Verified").length;
   el("marked").textContent = items.filter(p => p.public).length;
@@ -515,11 +515,15 @@ function suggestedRows() {
   el("proposals").replaceChildren();
   el("pick-folder").textContent = sources.length ? "Choose more folders" : "Choose folders";
   const dates = scan.dates;
+  if (scan.groups.length < 2) el("separate-trips").checked = false;
+  const separate = el("separate-trips").checked && scan.groups.length > 1;
+  el("separate-row").hidden = scan.groups.length < 2;
   if (sources.length) {
     const n = scan.groups.length;
-    el("discovered").textContent = dates.length+" found · "+scan.unchanged+" previously imported · "+n+" suggested trip"+(n===1?"":"s");
+    el("discovered").textContent = dates.length+" found · "+scan.unchanged+" previously imported · " +
+      (separate ? n+" trips" : "One timeline for all dates");
     if (desktop.mac && !el("apple").dataset.chosen) {
-      el("apple").checked = Boolean(scan.photosAccess && el("apple-from").value && n === 1);
+      el("apple").checked = Boolean(scan.photosAccess && el("apple-from").value && !separate);
       el("apple-options").hidden = !el("apple").checked;
     }
   }
@@ -531,6 +535,7 @@ function suggestedRows() {
     input.maxLength = 100;
     input.placeholder = "Trip name";
     input.value = group.name;
+    input.disabled = i > 0 && !separate;
     input.setAttribute("aria-label", "Trip name " + (i+1));
     input.oninput = () => { group.name = input.value; };
     row.append(input);
@@ -543,6 +548,7 @@ function suggestedRows() {
       for (let k=group.start+1;k<end;k++) menu.add(new Option(day(k)+" · "+(k+1),String(k)));
       menu.onchange = () => {
         if (!menu.value) return;
+        el("separate-trips").checked = true;
         scan.groups.splice(i+1,0,{start:Number(menu.value),name:"Trip · "+day(Number(menu.value)).slice(0,10)});
         suggestedRows();
       };
@@ -552,6 +558,8 @@ function suggestedRows() {
   });
 }
 async function scanFolders() {
+  el("begin-import").disabled = true;
+  el("separate-row").hidden = true;
   scan = null;
   el("sources").replaceChildren(...sources.map((s,i) => {
     const button = make("button",s.name.split(/[\\/]/).filter(Boolean).at(-1) + "  ×",async () => {
@@ -580,6 +588,7 @@ async function scanFolders() {
     el("apple-options").hidden = true;
   }
   suggestedRows();
+  el("begin-import").disabled = false;
 }
 async function addSources(paths, card=false) {
   if (task) throw new Error("Wait for scanning to finish.");
@@ -633,18 +642,25 @@ function bindImport() {
     showPanel("wizard","Add photos");
     delete el("apple").dataset.chosen;
     el("import-more").open = false;
+    el("separate-trips").checked = false;
     el("apple-box").hidden = !desktop.mac;
     el("apple-options").hidden = true;
     for (const id of ["apple","refresh-source","copy-source"]) el(id).checked = false;
     for (const id of ["apple-from","apple-to","album"]) el(id).value = "";
+    if (dropped) {
+      await addSources(dropped);
+      await detectCards();
+      return;
+    }
     await scanFolders();
     await detectCards();
     if (panel.open && panel.dataset.screen === "wizard") {
-      const folders = dropped || await pick("folder");
+      const folders = await pick("folder");
       if (folders.length) await addSources(folders);
       else el("pick-folder").textContent = "Choose folders";
     }
   }
+  el("separate-trips").onchange = suggestedRows;
   handle("first-trip",()=>el("new-trip").click());
   handle("detect",detectCards);
   handle("pick-folder",async () => addSources(await pick("folder")));
@@ -657,12 +673,13 @@ function bindImport() {
     el("album").replaceChildren(new Option("Use dates",""),...names.map(n=>new Option(n,n)));
   });
   handle("begin-import",async () => {
-    if (!scan || scan.groups.some(g=>!g.name.trim())) throw new Error("Enter a name for each trip.");
+    const groups = el("separate-trips").checked ? scan?.groups : scan?.groups.slice(0,1);
+    if (!groups?.length || groups.some(g=>!g.name.trim())) throw new Error("Enter a name for each trip.");
     const apple = el("apple").checked ? {album:el("album").value,start:el("apple-from").value,end:el("apple-to").value} : null;
     if (!sources.length && !apple) throw new Error("Choose at least one camera folder or Apple Photos.");
-    if (apple && scan.groups.length > 1) throw new Error("Merge the suggested trips first, or import Apple Photos separately.");
+    if (apple && groups.length > 1) throw new Error("Merge the suggested trips first, or import Apple Photos separately.");
     if (apple && !apple.album && (!apple.start || !apple.end || apple.end<apple.start)) throw new Error("Check both dates or choose an album.");
-    const result = await job("import",{scan:scan.scan,groups:scan.groups,apple,refresh:el("refresh-source").checked,
+    const result = await job("import",{scan:scan.scan,groups,apple,refresh:el("refresh-source").checked,
                                      copy:el("copy-source").checked},true);
     importFinished(result);
   });

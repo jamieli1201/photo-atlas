@@ -36,6 +36,9 @@ INSERT OR IGNORE INTO trips VALUES (1, 'legacy', 'Existing library');
 CREATE TABLE IF NOT EXISTS membership (
     media_id INTEGER PRIMARY KEY REFERENCES media(id), trip INTEGER NOT NULL REFERENCES trips(id)
 );
+CREATE TABLE IF NOT EXISTS automatic_trips (
+    trip INTEGER PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS clocks (
     trip INTEGER NOT NULL REFERENCES trips(id), camera TEXT NOT NULL,
     seconds INTEGER NOT NULL, origin INTEGER NOT NULL, slope REAL NOT NULL,
@@ -234,23 +237,37 @@ def analyze(root: Path) -> str:
             if group.get("method") == "sessions":
                 source += " (approximate time)"
         lines.append(f'{group["label"]} / {group["camera"]}: {summary}, {source}')
-    lines.append(f'{sum(i["confidence"] != "Verified" for i in report["items"])} need review')
+    if any(i.get("automatic_locations") for i in report["items"]):
+        lines.append(f'{sum(i["lat"] is None for i in report["items"])} without a location')
+    else:
+        lines.append(f'{sum(i["confidence"] != "Verified" for i in report["items"])} need review')
     return "\n".join(lines)
 
 
-def check_import(root, names):
-    """Analyze one desktop import, applying only clear, previously undecided clocks."""
+def check_import(root, names, *, folder=None):
+    """Enable automatic placement for the selected trips, preserving manual decisions.
+
+    With names=None, retry undecided clocks only in existing automatic trips
+    (e.g. after the optional photo matching pass).
+    """
     progress("Checking camera times and locations")
     with closing(connect(root)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        keys = {"name:" + name.strip() for name in names}
-        trips = [i for i, key in db.execute("SELECT id,key FROM trips") if key in keys]
+        if names is None:
+            trips = [r[0] for r in db.execute("SELECT trip FROM automatic_trips")]
+        else:
+            keys = {"name:" + name.strip() for name in names}
+            if folder is not None:
+                keys.add("folder:" + str(folder))
+            trips = [i for i, key in db.execute("SELECT id,key FROM trips") if key in keys]
+            db.executemany("INSERT OR IGNORE INTO automatic_trips VALUES (?)", ((i,) for i in trips))
+        if not trips:
+            return []
         state = recovery.snapshot(db, PUBLIC_COLUMNS)
         for group in state["groups"]:
             key = group["trip"], group["camera"]
             if (key[0] not in trips or group["approved"] is not None or group.get("declined")
-                    or group["proposal"] is None or not group.get("clear")
-                    or group.get("coarse") or group.get("visual_warning")):
+                    or group["proposal"] is None or group.get("visual_warning")):
                 continue
             progress("Correcting camera times")
             recovery.approve_clock(db, key, group, group["proposal"])

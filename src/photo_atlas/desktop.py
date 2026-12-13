@@ -84,7 +84,7 @@ class Native:
                 [
                     action("Map", "show-map"),
                     action("Grid", "show-grid"),
-                    action("Needs review", "queue-open"),
+                    action("Check pins", "queue-open"),
                     action("How it works", "help"),
                 ],
             ),
