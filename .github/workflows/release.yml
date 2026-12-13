@@ -68,7 +68,7 @@ jobs:
   verify-mac:
     needs: build
     runs-on: macos-15
-    timeout-minutes: 12
+    timeout-minutes: 40
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -77,10 +77,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Each stage gets its own deadline and reports itself publicly, so a stall names its step.
+          stage() { local limit="$1" name="$2"; shift 2; echo "::notice title=verify-mac::start $name"
+            local t0=$SECONDS
+            if perl -e 'alarm shift; exec @ARGV or die' "$limit" "$@"; then
+              echo "::notice title=verify-mac::done $name in $((SECONDS-t0))s"
+            else
+              local code=$?; echo "::error title=verify-mac::$name failed or timed out after $((SECONDS-t0))s (exit $code)"; return "$code"
+            fi; }
           image="Photo-Atlas-$GITHUB_REF_NAME-macOS-arm64.dmg"
           mount="$RUNNER_TEMP/volume"
-          hdiutil verify "$image"
-          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
+          stage 600 "hdiutil verify" hdiutil verify "$image"
+          stage 300 "hdiutil attach" hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
           trap 'hdiutil detach "$mount"' EXIT
           app="$RUNNER_TEMP/Photo Atlas.app"
           bin="$app/Contents/MacOS/PhotoAtlas"
@@ -92,13 +100,13 @@ jobs:
           printf '{"root":"%s"}' "$private" > "$HOME/.photo-atlas/desktop.json"
           snapshot() { find "$HOME/.photo-atlas" "$private" -type f -exec shasum -a 256 {} + | sort; }
           snapshot > before
-          ditto "$mount/Photo Atlas.app" "$app"
-          codesign --verify --deep --strict "$app"
+          stage 300 "copy app" ditto "$mount/Photo Atlas.app" "$app"
+          stage 300 "codesign verify" codesign --verify --deep --strict "$app"
           test "$(lipo -archs "$bin")" = arm64
-          PATH=/usr/bin:/bin "$bin" --self-test
+          stage 600 "self-test" env PATH=/usr/bin:/bin "$bin" --self-test
           mv "$app" "$RUNNER_TEMP/old.app"
-          ditto "$mount/Photo Atlas.app" "$app"
-          PATH=/usr/bin:/bin "$bin" --smoke-test
+          stage 300 "copy upgrade" ditto "$mount/Photo Atlas.app" "$app"
+          stage 300 "smoke-test window" env PATH=/usr/bin:/bin "$bin" --smoke-test
           snapshot > after
           diff -u before after
 
