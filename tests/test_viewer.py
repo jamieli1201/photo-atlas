@@ -164,7 +164,8 @@ class ViewerTests(unittest.TestCase):
             name = route.request.url[len(url):] or "index.html"
             mime = {".mjs": "text/javascript", ".js": "text/javascript",
                     ".html": "text/html", ".json": "application/json",
-                    ".jpg": "image/jpeg", ".css": "text/css"}
+                    ".jpg": "image/jpeg", ".css": "text/css", ".svg": "image/svg+xml",
+                    ".ico": "image/x-icon", ".png": "image/png"}
             path = folder / name
             route.fulfill(body=path.read_bytes(), content_type=mime[path.suffix])
 

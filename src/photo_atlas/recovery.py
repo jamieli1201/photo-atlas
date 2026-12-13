@@ -297,6 +297,53 @@ def _session_match(shots, anchors, hint, *, sparse=False):
             "evidence": evidence[:5] + (evidence[-1:] if len(evidence) > 5 else [])}
 
 
+def _zone_sweep(shots, references):
+    """Last resort for automatic trips. Compare fixed local zones without
+    fitting seconds, stretching stops or mixing evidence across phones."""
+    candidates = {}
+    for refs in references:
+        centers = [s.middle for s in refs]
+        for shift in range(-12 * 3600, 14 * 3600 + 1, 1800):
+            edges = []
+            for a in shots:
+                mid = a.middle - shift
+                left = bisect_left(centers, mid - 600)
+                right = bisect_right(centers, mid + 600)
+                for b in refs[left:right]:
+                    if min(a.end-a.start, b.end-b.start) < 120:
+                        continue
+                    hit = _overlap(a, b, shift)
+                    if hit:
+                        error = abs(mid - b.middle)
+                        edges.append((hit[1] * (1 - error / 600), error, a, b, hit[0]))
+            pairs, used = [], set()
+            for edge in sorted(edges, key=lambda e: -e[0]):
+                _, _, a, b, _ = edge
+                if a not in used and b not in used:
+                    pairs.append(edge)
+                    used.update((a, b))
+            score = sum(e[0] for e in pairs)
+            if pairs and score > candidates.get(shift, (0,))[0]:
+                candidates[shift] = score, pairs
+    if not candidates:
+        return None
+    winner = max(candidates, key=lambda z: candidates[z][0])
+    best, pairs = candidates.pop(winner)
+    strong = [e for e in pairs if e[1] <= 300]
+    # Require several closely aligned stops, broad time coverage and a
+    # clear lead over every competing zone, including a repeated itinerary.
+    if (len(strong) < 3 or median(e[1] for e in strong) > 120 or best < 2
+            or max(e[2].middle for e in strong) - min(e[2].middle for e in strong) < 3600
+            or any(score >= .8 * best for score, _ in candidates.values())):
+        return None
+    strong.sort(key=lambda e: e[2].start)
+    evidence = [dict(camera_time=a.photos[a.start]["taken"], camera_end=a.photos[a.end]["taken"],
+                     anchor_time=b.photos[b.start]["taken"], anchor_end=b.photos[b.end]["taken"],
+                     overlap=overlap) for _, _, a, b, overlap in strong[:6]]
+    return dict(proposal=winner, origin=strong[0][2].start, slope=0, method="sessions",
+                zone_sweep=True, refined=0, clear=False, matches=len(strong), evidence=evidence)
+
+
 def detect(camera, phone, hint=None, *, automatic=False):
     """Try precise bursts first, then compare the time spent at each stop."""
     shots = sessions(camera)
@@ -327,7 +374,7 @@ def detect(camera, phone, hint=None, *, automatic=False):
                         and abs(other["proposal"] - best["proposal"]) > WINDOW):
                     return None
             return best
-    return None
+    return _zone_sweep(shots, references) if automatic and hint is None else None
 
 
 def distance(a, b):
@@ -572,9 +619,9 @@ def recover_trip(rows, approvals, fixes, approximate=(), details=None, *, automa
             item.update(confidence="Verified", reason="Recorded GPS")
             if item["taken"] and item["kind"] == "photo":
                 tagged.append(item)
-        elif item["camera"] and item["kind"] == "photo":
+        elif (item["camera"] or (automatic and item["taken"])) and item["kind"] == "photo":
             cameras[item["camera"]].append(item)
-        elif item["camera"] and item["kind"] == "video" and item["taken"]:
+        elif (item["camera"] or automatic) and item["kind"] == "video" and item["taken"]:
             videos[item["camera"]].append(item)
             item["reason"] = "Video metadata only"
         elif item["taken"]:
@@ -621,8 +668,13 @@ def recover_trip(rows, approvals, fixes, approximate=(), details=None, *, automa
                      active_slope=approved[2] if approved else 0)
         if (trip, camera) in approximate:
             clock["approximate"] = True
+        pending = [p for p in members if p["taken"] and not p["manual"]]
+        clock["needs_clock"] = bool(automatic and pending and not approved)
         groups.append(clock)
         if not approved:
+            if automatic:
+                for p in pending:
+                    p.update(clock_pending=True, reason="Camera clock not confirmed")
             continue
         offset, origin, slope = approved
         margin, phone, shot = (details or {}).get((trip, camera), (0, None, None))
@@ -708,6 +760,12 @@ def snapshot(db, columns, *, use_visual=True, zone_checks=False):
         for item in trip_rows:
             if auto:
                 item["automatic_locations"] = True
+                if item.get("clock_pending"):
+                    if (trip, item["camera"]) in decisions:
+                        item["reason"] = "Left unplaced · camera clock not confirmed"
+                    continue
+                if not item["taken"] and item["lat"] is None and (trip, item["camera"]) not in approvals:
+                    continue  # No timestamp or approved camera to support a visual guess.
                 if item["lat"] is None and item["taken"]:
                     timeline.estimate(item, seconds(item))
             if not item.get("gpx") and (use_visual or auto):

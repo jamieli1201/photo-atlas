@@ -20,7 +20,8 @@ class ThreadingHTTPServer(_HTTPServer):
 
 
 ASSETS = Path(__file__).parent / "static"
-LOCAL = {"atlas.png":"image/png", "PublicSans.ttf":"font/ttf", "offline.js": "text/javascript", "explorer.js": "text/javascript", "ai.js": "text/javascript", "map.js": "text/javascript", "index.html": "text/html", "app.js": "text/javascript", "style.css": "text/css"}
+LOCAL = {"mark.svg": "image/svg+xml", "favicon.ico": "image/x-icon",
+         "atlas.png":"image/png", "PublicSans.ttf":"font/ttf", "offline.js": "text/javascript", "explorer.js": "text/javascript", "ai.js": "text/javascript", "map.js": "text/javascript", "index.html": "text/html", "app.js": "text/javascript", "style.css": "text/css"}
 MAP_FILES = {"maplibre-gl.mjs": "text/javascript", "maplibre-gl-worker.mjs": "text/javascript",
              "maplibre-gl.css": "text/css"}
 

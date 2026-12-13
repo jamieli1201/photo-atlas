@@ -273,7 +273,8 @@ def build(db, stage, step, zones, routes=False):
         shutil.copyfile(static / "vendor" / name, stage / "vendor" / name)
     for name in ("index.html", "gallery.js", "style.css"):
         shutil.copyfile(PUBLIC / name, stage / name)
-    shutil.copyfile(static / "map.js", stage / "map.js")
+    for name in ("map.js", "mark.svg", "favicon.ico"):
+        shutil.copyfile(static / name, stage / name)
     originals = {row["id"]: row for row in db.execute(
         "SELECT id,path,lat,lon,digest FROM media JOIN public_photos ON media_id=id WHERE kind='photo'")}
     photos = []

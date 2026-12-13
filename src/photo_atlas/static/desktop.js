@@ -89,6 +89,7 @@ function showPanel(id, title) {
   for (const child of el("panel-body").children) child.hidden = child.id !== id;
   if (id !== "share-home") restorePrivacy();
   panel.dataset.screen = id;
+  if (id !== "clocks") el("clock-answers").hidden = true;
   panelSteps(id);
   panel.append(el("task"));
   if (!panel.open) panel.showModal();
@@ -155,6 +156,7 @@ function refreshDesktop() {
     (desktop.demo ? " · Sample trip" : "");
   el("queue-tip").hidden = !review;
   refreshGuide(review);
+  renderResult();
   el("nothing").hidden = !!strip.length;
   el("nothing").textContent = review ? "No more photos to review in this selection." :
     scope === "public" ? "Choose Include on website map on a photo to include it here." : "No matches. Reset the filters or change your search.";
@@ -623,19 +625,36 @@ function bindImport() {
     if (!desktop.remember && (desktop.resume || items.length) && !desktop.demo) return discardReview();
     await startFolders();
   });
-  document.addEventListener("dragover",e=>e.preventDefault());
+  document.addEventListener("dragover",e=>{
+    e.preventDefault();
+    if (!items.length && !desktop.resume && !panel.open) el("empty").classList.add("dragging");
+  });
+  document.addEventListener("dragleave",e=>{
+    if (!e.relatedTarget) el("empty").classList.remove("dragging");
+  });
   document.addEventListener("drop",guard(async e=>{
     e.preventDefault();
+    el("empty").classList.remove("dragging");
+    if (task || saving || pendingQuick || desktop.demo || (panel.open && panel.dataset.screen !== "wizard"))
+      throw new Error("Finish the current step first.");
     if (e.isTrusted && e.dataTransfer?.files && window.chrome?.webview?.postMessageWithAdditionalObjects) {
       window.chrome.webview.postMessageWithAdditionalObjects("FilesDropped", e.dataTransfer.files);
     }
     const dropped = await command("dropped");
-    if (!dropped.length) throw new Error("Drop a folder or use Choose trip folders.");
+    if (!dropped.length) throw new Error("Drop a folder or use Choose folders.");
     if (desktop.resume || (!desktop.remember && items.length)) throw new Error("Finish or clear the current review first.");
     if (panel.open && panel.dataset.screen === "wizard") await addSources(dropped);
-    else await startFolders(dropped);
+    else {
+      const info = await job("discover",{keys:dropped.map(p=>p.key)},true);
+      if (!info.groups.length) throw new Error("No photos found in that folder.");
+      // A drop is one trip. Only the explicit folder picker can request
+      // additional Apple Photos originals or separate timelines.
+      const copy = dropped.some(p=>/(^|[\\/])DCIM([\\/]|$)/i.test(p.name));
+      const result = await job("import",{scan:info.scan,groups:[info.groups[0]],copy},true);
+      importFinished(result);
+    }
   }));
-  async function startFolders(dropped) {
+  async function startFolders() {
     if (desktop.demo) throw new Error("Return to your photos first.");
     if (task) throw new Error("Wait for the current task to finish.");
     sources = [];
@@ -647,11 +666,6 @@ function bindImport() {
     el("apple-options").hidden = true;
     for (const id of ["apple","refresh-source","copy-source"]) el(id).checked = false;
     for (const id of ["apple-from","apple-to","album"]) el(id).value = "";
-    if (dropped) {
-      await addSources(dropped);
-      await detectCards();
-      return;
-    }
     await scanFolders();
     await detectCards();
     if (panel.open && panel.dataset.screen === "wizard") {
@@ -745,16 +759,19 @@ function bindPublish() {
 }
 function setupDesktop(data) {
   desktop = data.desktop;
+  // Merging a remembered trip can retire one of the original IDs.
+  const present = new Set(items.map(item=>item.trip));
+  if (items.length) desktop.recent = desktop.recent.filter(id=>present.has(id));
   deskData = data;
   document.body.classList.add("studio");
   el("browser-guide").hidden = true;
   el("sidebar").hidden = el("studio-bar").hidden = el("desk-tools").hidden = false;
   el("empty").hidden = !!items.length;
   el("end-demo").hidden = !desktop.demo;
-  if (desktop.demo) el("totals").after(el("end-demo"));
+  if (desktop.demo) el("steps").querySelector(".step-options").prepend(el("end-demo"));
   el("reading").textContent = "Reader · " + reader;
   el("organize").disabled = !items.length;
-  el("new-trip").disabled = desktop.demo;
+  el("new-trip").hidden = el("new-trip").disabled = desktop.demo;
   for (const id of ["save-open","publish-open","show-map","show-grid","queue-open","public-open","places-open","search-open","all-trips"]) {
     el(id).disabled = !items.length;
   }
@@ -777,9 +794,13 @@ function setupDesktop(data) {
   if (note) {notify(note); sessionStorage.removeItem("notice");}
   handle("done-panel",()=>panel.close());
 
+  panel.oncancel = event => { if (askingClock) event.preventDefault(); };
   panel.onclose = () => {
+    if (panel.open) return;
     el("clocks").open = false;
-    stage(items.length ? 2 : 1);
+    delete panel.dataset.screen;
+    el("clock-answers").hidden = true;
+    stage(checking() ? 2 : items.length ? 0 : 1);
     restorePrivacy();
     releaseMap();
     el("done-panel").hidden = false;
@@ -792,7 +813,7 @@ function setupDesktop(data) {
   handle("analyze",async () => {await job("analyze",{},true);});
   handle("more-help",()=>el("help").click());
   handle("show-map",()=>gridMode(false));
-  handle("show-grid",()=>{if (checking()) resetView(); gridMode(true);});
+  handle("show-grid",()=>{if (showingResult()) advanced(true); if (checking()) resetView(); gridMode(true);});
   handle("all-trips",resetView);
   handle("clock-open",()=>openClock());
   handle("layers-open",()=>showPanel("map-options","Routes & maps"));
@@ -814,6 +835,13 @@ function setupDesktop(data) {
   handle("exit-light",()=>el("light").close());
   el("large").ondblclick = () => magnify(zoom === 1 ? 2 : 1);
   document.addEventListener("keydown",deskKeys);
+  // A native menu action can click a button behind an open dialog.
+  document.addEventListener("click",event=>{
+    if (askingClock && !panel.contains(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  },true);
   bindImport(); bindSettings(); bindPublish();
   bindGuide(); bindSave();
   if (desktop.configError) notify(desktop.configError);

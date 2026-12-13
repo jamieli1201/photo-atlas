@@ -33,7 +33,7 @@ function showDetails(item) {
   el("placeholder").textContent = !item ? "No matching items" :
     item.kind === "video" ? "Video · metadata only" : "Preview unavailable";
   el("filename").textContent = item?.name || "";
-  el("date").textContent = item ? displayDate(item) : "";
+  el("date").textContent = item ? displayDate(item) + (showingResult() && !located(item) ? " · No location" : "") : "";
   const facts = el("facts");
   facts.replaceChildren();
   el("review").hidden = !item;
@@ -134,6 +134,7 @@ function applyFilters() {
   const camera = el("camera").value;
   const trip = el("trip").value;
   filtered = items.filter(item => {
+    if (desktop && showingResult() && !inRecentTrip(item)) return false;
     if (trip && String(item.trip) !== trip) return false;
     if (camera && (item.camera || "Unknown") !== camera) return false;
     if (!matchesSettings(item)) return false;
@@ -149,6 +150,7 @@ function applyFilters() {
   });
   if (desktop && deskQuery) filtered = filtered.filter(p => [p.name,p.trip_label,p.camera,p.lens,p.taken].some(v => v?.toLowerCase().includes(deskQuery)));
   filtered = rankSelection(repeatSelection(filtered));
+  if (desktop && scope === "review") filtered.sort((a,b)=>Number(located(a))-Number(located(b)));
   places = filtered.filter(located);
   el("fit").disabled = !places.length;
   showStrip();
@@ -206,7 +208,7 @@ function showClockPair(group) {
   }
   const saved = group?.selected_pair;
   const offered = group && group.proposal !== null && (!desktop || (group.clear && !group.declined));
-  if (!group || !el("clocks").open || (!saved && (offered || group.approved !== null))) return;
+  if (!group || !el("clocks").open || (!saved && !group.needs_clock && (offered || group.approved !== null))) return;
   const photos = items.filter(p => p.trip === group.trip && p.has_preview && p.recorded && p.kind === "photo");
   const choices = {
     phone: photos.filter(p => p.clock_reference && p.camera !== group.camera),
@@ -216,12 +218,14 @@ function showClockPair(group) {
   const available = choices.phone.length && choices.shot.length;
   el("clock-columns").hidden = !available;
   if (!available) {
-    prompt.textContent = "To match a moment, add dated phone and camera photos with previews to this trip. You can also enter the time difference manually.";
+    prompt.textContent = askingClock ? "No matching pair is available. Confirm the time or leave these photos unplaced." :
+      "To match a moment, add dated phone and camera photos with previews to this trip. You can also enter the time difference manually.";
     return;
   }
   el("clock-phone-title").textContent = choices.phone.every(p => p.clock_reference === "phone") ? "Phone" : "Reference photo";
-  el("clock-shot-title").textContent = group.camera;
-  const start = "Which two photos were taken at the same moment? Pick one on each side. The second click saves the correction.";
+  el("clock-shot-title").textContent = group.camera || "Camera";
+  const start = askingClock ? "Pick a phone photo and a camera photo taken at the same moment." :
+    "Which two photos were taken at the same moment? Pick one on each side. The second click saves the correction.";
   prompt.textContent = saved ? "You matched these two photos. Remove approval to choose again." : start;
   const selected = {};
   async function pick(side, card, photo) {
@@ -294,6 +298,7 @@ function showClock() {
   const group = groups[Number(el("group").value)];
   showClockPair(group);
   if (!group) return;
+  el("clock-answers").hidden = !desktop || !group.needs_clock;
   clockVisual(group);
   const applied = group.approved !== null;
   const value = group.approved ?? group.proposal;
@@ -375,6 +380,11 @@ async function persist(request) {
       new Set(strip.filter(p=>p.trip===request.trip && p.camera===request.camera && located(p)).map(p=>p.id)) : null;
     loadReview(result);
     applyFilters();
+    if (askingClock) {
+      el("message").textContent = "";
+      nextClock();
+      return true;
+    }
     const lost = affected && strip.find(p=>affected.has(p.id) && !located(p));
     const index = strip.findIndex(item => item.id === (lost?.id ?? last));
     if (index >= 0) choose(index, false);
@@ -386,6 +396,7 @@ async function persist(request) {
         if (el("message").textContent === "Saved in this review.") el("message").textContent = "";
       }, 1600);
     }
+    return true;
   } catch {
     el("message").textContent = "Couldn’t verify the change. Reload to check.";
   } finally {
@@ -490,15 +501,12 @@ async function start() {
   clearRanking();
   resetExplorer();
   for (const id of ["camera", "trip", "scope"]) el(id).selectedIndex = 0;
-  filtered = items.slice();
+  filtered = showingResult() ? items.filter(inRecentTrip) : items.slice();
   places = filtered.filter(located);
   el("fit").disabled = !places.length;
   showStrip();
   fitMap();
-  if (desktop && sessionStorage.getItem("check-import")) {
-    sessionStorage.removeItem("check-import");
-    beginCheck(true);
-  }
+  if (showingResult()) nextClock();
   if (data.map) {
     try {
       await loadMap(event => {

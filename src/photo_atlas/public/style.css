@@ -119,3 +119,10 @@ dialog p { margin: 16px 0; }
 }
 .controls { flex-wrap: wrap; }
 #paths { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
+
+header h1 {display:flex;align-items:center;gap:9px}
+header h1 i {
+  width:1.24em;height:1.24em;flex:none;background:var(--accent);
+  -webkit-mask:url("./mark.svg") center/contain no-repeat;
+  mask:url("./mark.svg") center/contain no-repeat;
+}

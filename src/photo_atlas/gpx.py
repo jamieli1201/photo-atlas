@@ -157,7 +157,7 @@ def locate(rows, tracks, approvals, approximate, groups, *, automatic=False):
     proposed = {g["camera"] for g in groups if g["proposal"] not in (None, 0)}
     candidates = []
     for item in rows:
-        if item["confidence"] == "Verified" or not item["taken"]:
+        if item["confidence"] == "Verified" or not item["taken"] or item.get("clock_pending"):
             continue
         key = item["trip"], item["camera"]
         if key in approximate and not automatic:

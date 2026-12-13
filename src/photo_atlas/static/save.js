@@ -1,6 +1,6 @@
 "use strict";
 
-let pendingSave, planNumber = 0;
+let pendingSave, planNumber = 0, pendingQuick = false;
 
 async function discardReview() {
   if (!confirm("Clear this unfinished review? This removes your pin and clock choices. Nothing in your photo folders changes.")) return;
@@ -53,6 +53,27 @@ async function showSave() {
   await countChanges();
 }
 
+async function quickSave(copy) {
+  if (task || saving || askingClock || pendingQuick) return;
+  pendingQuick = true;
+  el("export-copy").disabled = el("update-folder").disabled = true;
+  try {
+    const scope = el("save-scope");
+    const current = revision;
+    const plan = await command("save-plan",{clock:el("fix-times").checked,
+      estimates:!scope.dataset.chosen || scope.value==="all"});
+    if (revision !== current || panel.open || !showingResult() || saving)
+      throw new Error("Your choices changed. Try saving again.");
+    if (!copy && !plan.count) throw new Error("No original files need changes.");
+    pendingSave = plan;
+    if (copy) await finishSave(true);
+    else askBeforeEdit(false, true);
+  } finally {
+    pendingQuick = false;
+    el("export-copy").disabled = el("update-folder").disabled = false;
+  }
+}
+
 async function finishSave(copy) {
   if (!pendingSave || task || saving) throw new Error("Reopen Save after the current change finishes.");
   const result = await job("save-files", {token:pendingSave.token, count:pendingSave.count,
@@ -61,7 +82,7 @@ async function finishSave(copy) {
     result.folders.join(" · ") + (result.count ? " · Undo last save is in Settings." : ""));
 }
 
-function askBeforeEdit(undo) {
+function askBeforeEdit(undo, fromResults=false) {
   const saved = desktop.undo;
   const n = fileCount(undo ? saved.count : pendingSave.count);
   showPanel("confirm-files",undo ? "Undo last save" : "Update my original folder");
@@ -73,7 +94,7 @@ function askBeforeEdit(undo) {
       (pendingSave.clock ? "Capture times will change in " + fileCount(pendingSave.clock) + ". " : "Capture times stay the same. ") +
       "Keep the folders connected. Photo Atlas keeps one backup of the changed files on this device for Undo.";
   el("confirm-files-button").textContent = undo ? "Restore previous tags" : "Edit " + n + " in place";
-  handle("cancel-files",()=>undo ? panel.close() : showSave());
+  handle("cancel-files",()=>undo || fromResults ? panel.close() : showSave());
   handle("confirm-files-button",async()=>{
     if (!undo) return finishSave(false);
     const result = await job("undo-save",{batch:saved.batch,confirmed:true},true);
@@ -104,6 +125,9 @@ function bindSave() {
   handle("resume-trip",async()=>{await command("continue"); importFinished("");});
   handle("discard-trip",discardReview);
   handle("save-open",showSave);
+  handle("export-copy",()=>quickSave(true));
+  handle("update-folder",()=>quickSave(false));
+  handle("website-map",()=>choosePublic(true));
   handle("in-place",()=>askBeforeEdit(false));
   handle("save-copy",()=>finishSave(true));
   handle("undo-save",()=>askBeforeEdit(true));

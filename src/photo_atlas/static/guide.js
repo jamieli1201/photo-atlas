@@ -53,6 +53,7 @@ function advanced(open) {
   el("sidebar").hidden = !open;
   el("options").setAttribute("aria-expanded", String(open));
   if (strip[selected]) el("reason").textContent = locationReason(strip[selected]);
+  renderResult();
   refreshMap();
 }
 
@@ -60,13 +61,20 @@ function openClock(group) {
   if (group) el("group").value = String(groups.indexOf(group));
   showPanel("clocks", "Camera clocks");
   el("clocks").open = true;
+  el("clock-answers").hidden = !askingClock && !(group && group.needs_clock);
+  panel.classList.toggle("asking", askingClock);
+  if (askingClock) {
+    el("done-panel").hidden = true;
+    const name = cameraName(group);
+    el("panel-title").textContent = "We couldn't tell if your " + name + "'s clock was right.";
+  }
   panel.querySelector("#manual-clock").open = false;
   panel.append(el("message"));
   showClock();
 }
 
 function clockSummary(group) {
-  const name = /^ILCE-|^DSC-/i.test(group.camera) ? "Sony" : group.camera;
+  const name = cameraName(group);
   const seconds = Math.abs(group.approved);
   const time = group.timing_margin && seconds >= 60 ? Math.round(seconds / 60) * 60 : seconds;
   if (time === 0) return "Your " + name + "’s clock was already on time.";
@@ -97,8 +105,8 @@ function clockBanners() {
           make("button","See why",()=>openClock(group)));
       } else if (group.approved === null) {
         const match = !group.declined && canPair(group);
-        const text = group.declined ? "Clock correction removed for " + group.camera + "." :
-          "Using " + group.camera + "’s recorded time.";
+        const text = group.declined ? "Clock correction removed for " + cameraName(group) + "." :
+          "Check the clock on your " + cameraName(group) + ".";
         row.append(make("span",text), make("button",match ? "Match photos" : "Check clock",()=>openClock(group)));
       } else continue;
       host.append(row);
@@ -107,9 +115,11 @@ function clockBanners() {
       (!el("trip").value || String(p.trip) === el("trip").value));
     if (missing.length || unplacedOnly) {
       const row = make("div","");
-      const dated = missing.filter(p=>p.taken).length;
+      const dated = missing.filter(p=>p.taken && !p.clock_pending).length;
+      const clocks = missing.filter(p=>p.clock_pending).length;
+      if (clocks) row.append(make("span",clocks + " waiting for a clock check"));
       if (dated) row.append(make("span",dated + " · Couldn't place (no phone photo within 1.5 hours)"));
-      if (missing.length > dated) row.append(make("span",(missing.length-dated) + " without a capture time"));
+      if (missing.length > dated+clocks) row.append(make("span",(missing.length-dated-clocks) + " without a capture time"));
       row.append(make("button",unplacedOnly ? "Show all pins" : "Show unplaced photos",()=>{
         unplacedOnly = !unplacedOnly;
         applyFilters();
@@ -138,7 +148,7 @@ function showCheckPhoto(item) {
 
 function refreshGuide(review) {
   document.body.classList.toggle("checking", review);
-  stage(2);
+  stage(review ? 2 : 0);
   if (!review) {
     unplacedOnly = false;
     checkIds = reviewTrips = null;
@@ -160,16 +170,16 @@ function beginCheck(recent=false) {
   advanced(false);
   gridMode(false);
   reviewTrips = recent && desktop.recent.length ? new Set(desktop.recent) : null;
-  const cursor = desktop.cursor;
   if (recent && desktop.queue.length) checkIds = new Set(desktop.queue);
   el("scope").value = "review";
   applyFilters();
-  const prior = recent ? strip.findIndex(p=>p.id===cursor) : -1;
+  const missing = strip.findIndex(p=>!located(p));
+  const prior = missing < 0 && recent ? strip.findIndex(p=>p.id===desktop.cursor) : missing;
   if (prior > 0) choose(prior);
+  if (!el("pin-actions").hidden) el(el("right-pin").disabled ? "skip" : "right-pin").focus({preventScroll:true});
 }
 
 function importFinished(result) {
-  sessionStorage.setItem("check-import","yes");
   reopen(/unavailable|skipped|matching iPhone photos/i.test(result) ? result : "");
 }
 
@@ -181,11 +191,20 @@ function bindGuide() {
   advanced(false);
   el("options").hidden = !items.length;
   el("check-more").disabled = !items.length;
-  handle("options",()=>advanced(el("sidebar").hidden));
+  handle("options",()=>{
+    if (el("sidebar").hidden) {
+      advanced(true);
+      if (!checking()) resetView();
+    } else if (checking()) advanced(false);
+    else showResults();
+  });
   handle("open-tools",()=>preferences("extras"));
   handle("check-more",()=>beginCheck());
-  handle("queue-open",()=>beginCheck());
-  handle("done-check",()=>{ resetView(); advanced(false); });
+  handle("queue-open",()=>beginCheck(!document.body.classList.contains("advanced")));
+  handle("check-spots",()=>beginCheck(true));
+  handle("done-check",showResults);
+  handle("clock-right",()=>answerClock(true));
+  handle("clock-skip",()=>answerClock(false));
   handle("right-pin",()=>el("confirm").click());
   handle("move-pin",()=>{
     el("edit").click();
@@ -317,4 +336,87 @@ function bindSharing() {
   });
   handle("back-picks",()=>choosePublic());
   handle("revise-picks",()=>choosePublic());
+}
+
+// A pending camera is gated in the catalog too. Closing the app mid-question
+// leaves it pending until a pair, explicit zero or Skip is saved.
+let askingClock = false;
+const cameraName = g => /^(ILCE-|DSC-)/i.test(g.camera) ? "Sony" : g.camera || "camera";
+const inRecentTrip = p => !desktop.recent.length || desktop.recent.includes(p.trip);
+const showingResult = () => Boolean(desktop && items.length && !checking() &&
+  !document.body.classList.contains("advanced") && (desktop.recent.length || desktop.demo));
+
+function nextClock() {
+  const next = groups.find(g=>inRecentTrip(g) && g.needs_clock && !g.declined);
+  if (next) {
+    askingClock = true;
+    el("result").hidden = true;
+    openClock(next);
+    el("clock-prompt").tabIndex = -1;
+    el("clock-prompt").focus({preventScroll:true});
+  } else if (askingClock) {
+    askingClock = false;
+    panel.classList.remove("asking");
+    panel.close();
+    showResults();
+  }
+}
+
+async function answerClock(right) {
+  const g = groups[Number(el("group").value)];
+  if (!g) return;
+  const initial = askingClock;
+  const saved = await persist({action:right?"approve":"revoke",trip:g.trip,camera:g.camera,seconds:0});
+  if (saved && !initial && panel.open) panel.close();
+}
+
+function showResults() {
+  advanced(false);
+  gridMode(false);
+  resetView();
+}
+
+function renderResult() {
+  const active = showingResult();
+  document.body.classList.toggle("results",active);
+  el("result").hidden = !active || askingClock;
+  if (!active) {
+    if (desktop.demo) el("studio-bar").querySelector(".bar").append(el("sample-website"));
+    return;
+  }
+  const rows = items.filter(inRecentTrip);
+  const photos = rows.filter(p=>p.kind==="photo");
+  const placed = photos.filter(located).length;
+  const missing = photos.length-placed;
+  const summary = el("trip-summary");
+  const labels = [...new Set(rows.map(p=>p.trip_label))];
+  el("trip-title").textContent = desktop.demo ? "Sample trip" :
+    labels.length === 1 ? labels[0] : labels.length + " trips";
+  summary.replaceChildren(make("span",placed + (placed===1?" photo":" photos") + " placed"));
+  for (const g of groups.filter(inRecentTrip)) {
+    const name = cameraName(g);
+    if (g.approved !== null) {
+      const sec = Math.abs(g.approved);
+      const minutes = Math.round(sec / 60);
+      const duration = minutes >= 60 ? Math.floor(minutes / 60)+" h"+(minutes%60?" "+minutes%60+" min":"") :
+        minutes ? minutes+" min" : sec+" s";
+      const message = !sec ? name + " clock confirmed" :
+        name + " clock was " + duration + (g.approved>0?" ahead":" behind") + ", fixed";
+      const undo = make("button","Undo",()=>persist({action:"revoke",trip:g.trip,camera:g.camera}));
+      undo.title = "Remove the clock correction for " + name;
+      const why = make("button","See why",()=>openClock(g));
+      why.title = "Show clock details for " + name;
+      summary.append(make("span",message),undo,why);
+    } else if (g.needs_clock) {
+      summary.append(make("button","Check " + name + " clock",()=>openClock(g)));
+    }
+  }
+  if (missing) summary.append(make("span",missing+" couldn't be placed"));
+  const enabled = desktop.folders.length && desktop.canWrite && !desktop.demo;
+  el("export-copy").hidden = el("update-folder").hidden = !enabled;
+  el("copy-hint").textContent = enabled ? "Your originals stay untouched when you export a copy." :
+    !desktop.canWrite ? "Saving files needs ExifTool. The installer includes it." : "Choose a folder to save copies.";
+  el("website-map").hidden = desktop.demo;
+  if (desktop.demo) el("result-links").append(el("sample-website"));
+  el("copy-hint").hidden = desktop.demo;
 }

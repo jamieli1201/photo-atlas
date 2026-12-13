@@ -11,11 +11,13 @@ I get the installer from [Releases](https://github.com/jamieli1201/photo-atlas/r
 
 ## My workflow
 
-I drop a trip folder, then click **Import → Save → Save a copy with locations**. On Mac I can include Apple Photos. I keep the dates together unless these are separate trips.
+I drop a folder of camera and phone photos, then click **Export a copy with locations**. **Choose folders** also lets me add Apple Photos on Mac or split trips.
 
-Atlas fixes my camera clock when it finds a match. I can undo that or match two photos myself. Otherwise it uses recorded times. I can skip checking pins, or press Enter to confirm, M to move and S to skip.
+Atlas compares stops to fix camera clocks. I can undo a fix. If unsure, it asks me to match two photos, confirm the clock or skip. Skipping leaves that camera’s guesses blank.
 
-Between recorded locations Atlas follows elapsed time, even across midnight. Long gaps and detours can put estimates far off course. Beyond either end it uses the nearest point for up to 90 minutes. **Show unplaced photos** finds the rest.
+**Check spots** starts with missing locations. Enter confirms, M moves and S skips.
+
+Atlas estimates by elapsed time across midnight. Long gaps and detours can put pins far off course. Beyond either end it holds the nearest position for 90 minutes.
 
 I keep the sibling “(with locations)” folder. Estimates include accuracy tags. Files without pins stay unchanged. Editing originals needs confirmation. I keep backups and free space for staging. Undo needs unchanged originals for copies. Atlas keeps one backup for edits in place.
 

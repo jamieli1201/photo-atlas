@@ -48,3 +48,4 @@ public-atlas/
 **/.atlas-session
 **/.atlas-*/
 **/* (with locations)/
+!art/atlas-*.png

@@ -139,9 +139,14 @@ def test_first_use_sample_to_export_in_ten_clicks(app, tmp_path):
             page.goto(url)
             expect(q("#first-trip")).to_be_visible()
             expect(q("#panel")).to_be_hidden()
-            expect(q("#steps [aria-current=step]")).to_contain_text("Add photos")
+            expect(q("#empty h1")).to_have_text("Drop your trip folder here")
             click("#first-demo")
+            expect(q("#result")).to_be_visible(timeout=45000)
+            click("#check-spots")
             expect(q("#right-pin")).to_be_visible(timeout=45000)
+            for _ in range(3):
+                expect(q("#right-pin")).to_be_disabled()
+                page.keyboard.press("s")
             expect(q("#right-pin")).to_be_enabled()
             expect(q("#steps [aria-current=step]")).to_contain_text("Check")
             expect(q("#clock-banners")).to_contain_text("3 hours 6 seconds ahead. Fixed.")
@@ -150,7 +155,7 @@ def test_first_use_sample_to_export_in_ten_clicks(app, tmp_path):
             seen = set()
             for n in range(1, 4):
                 seen.add(q("#filename").inner_text())
-                click("#right-pin")
+                q("#right-pin").press("Enter")
                 expect(q("#checked")).to_have_text(f"{n} of 13 checked")
             state = library.review(app.root)
             assert len(seen) == 3
@@ -219,3 +224,60 @@ def test_photos_permission_is_checked_without_requesting(monkeypatch):
     for value in range(5):
         photo.PHPhotoLibrary = SimpleNamespace(authorizationStatus=lambda: value)
         assert studio.photos_access() is (value in (3, 4))
+
+
+def test_yosemite_2026_zone_sweep_and_manual_pair(tmp_path, monkeypatch):
+    from datetime import datetime
+    from statistics import median
+
+    fixture = Path(__file__).with_name("fixtures") / "natural_trip.py"
+    source, root = tmp_path / "day", tmp_path / "atlas"
+    subprocess.run([sys.executable, str(fixture), str(source), "2026"], check=True)
+    monkeypatch.setattr("photo_atlas.metadata.exiftool", lambda: None)
+    with (source / "answer-key.csv").open(encoding="utf8") as stream:
+        truth = {r["sony_file"]: r for r in csv.DictReader(stream)}
+
+    def check_accuracy(state):
+        distances = []
+        for photo in state["items"]:
+            row = truth.get(photo["name"])
+            if not row:
+                continue
+            if not row["true_lat"]:
+                assert photo["lat"] is None
+                continue
+            assert photo["lat"] is not None
+            position = dict(lat=float(row["true_lat"]), lon=float(row["true_lon"]))
+            distances.append(recovery.distance(photo, position))
+        assert len(distances) == len(truth) - 4 and median(distances) < 100
+
+    library.import_files(root, library.scan(source, root), trip="Yosemite")
+    library.check_import(root, ["Yosemite"])
+    state = library.review(root)
+    group, = state["groups"]
+    assert group["automatic"] and group["zone_sweep"] and group["approved"] == 10800
+    check_accuracy(state)
+
+    # Reproduce the original detector miss. Nothing may consume raw camera
+    # time until the user has answered, including after reopening the trip.
+    monkeypatch.setattr(recovery, "_zone_sweep", lambda *_: None)
+    root = tmp_path / "unresolved"
+    library.import_files(root, library.scan(source, root), trip="Yosemite")
+    library.check_import(root, ["Yosemite"])
+    state = library.review(root)
+    group, = state["groups"]
+    assert group["needs_clock"] and group["approved"] is None
+    shots = [p for p in state["items"] if p["name"] in truth]
+    assert len(shots) == len(truth)
+    assert all(p["clock_pending"] and p["lat"] is None and p["lon"] is None for p in shots)
+    phones = [p for p in state["items"] if p.get("clock_reference")]
+    assert phones and all(p["confidence"] == "Verified" for p in phones)
+    # Pick the closest actual moment in the independent answer key.
+    candidates = ((p, s) for p in phones for s in shots if truth[s["name"]]["true_lat"])
+    phone, shot = min(candidates, key=lambda pair: abs(
+        datetime.fromisoformat(pair[0]["taken"]) -
+        datetime.fromisoformat(truth[pair[1]["name"]]["true_local_time_PDT"])))
+    fixed = library.review(root, dict(action="pair", trip=group["trip"], camera=group["camera"],
+                                    phone=phone["id"], shot=shot["id"], revision=state["revision"]))
+    assert not fixed["groups"][0]["needs_clock"]
+    check_accuracy(library.review(root))

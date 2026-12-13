@@ -105,6 +105,10 @@ def test_credentials_and_imagery_never_in_website(tmp_path, monkeypatch):
         out = tmp_path / "site"
         publisher.export(app.root, out, routes=True)
         assert len(json.loads((out / "photos.json").read_text("utf8"))["photos"]) == 1
+        for asset in ("mark.svg", "favicon.ico"):
+            assert (out / asset).read_bytes() == (server.ASSETS / asset).read_bytes()
+        assert "./favicon.ico" in (out / "index.html").read_text("utf8")
+        assert "./mark.svg" in (out / "style.css").read_text("utf8")
         for path in out.rglob("*"):
             if not path.is_file():
                 continue
@@ -145,8 +149,14 @@ def test_first_trip_drop_check_three_save_copy(tmp_path, monkeypatch):
             app.native.dropped = lambda: [src]  # The host supplies paths, the page gets opaque handles.
             page.dispatch_event("body", "drop", {"bubbles": True})
             clicks.append("drop")
-            expect(q("#proposals input")).to_have_count(2)
-            click("#begin-import")
+            expect(q("#trip-summary")).to_contain_text("3 h ahead, fixed", timeout=45000)
+            expect(q("#trip-summary")).to_contain_text("3 couldn't be placed")
+            expect(q("#update-folder")).to_be_visible()
+            click("#check-spots")
+            for _ in range(3):
+                expect(q("#right-pin")).to_be_disabled()
+                expect(q("#map-links")).to_be_hidden()
+                click("#skip")
             expect(q("#checked")).to_have_text("0 of 13 checked")
             expect(q("#map-links")).to_be_visible()
             expect(q("#estimate-ring")).to_be_visible()

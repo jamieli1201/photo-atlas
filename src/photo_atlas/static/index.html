@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Photo Atlas</title>
-  <link rel="icon" href="./atlas.png">
+  <link rel="icon" href="./favicon.ico">
   <link rel="stylesheet" href="./style.css">
   <script src="./viewer.js" defer></script>
 </head>
@@ -24,12 +24,12 @@
       <button id="open-tools">Maps and more</button>
       <div id="reading"></div>
     </aside>
-    <nav id="steps" hidden aria-label="Trip steps">
-      <div class="signature"><img src="./atlas.png" alt=""><span>Photo Atlas</span></div>
+    <nav id="steps" hidden aria-label="Trip tools">
+      <div class="signature"><i class="compass" aria-hidden="true"></i><span>Photo Atlas</span></div>
       <div class="step-list">
-        <button id="new-trip"><span>1</span>Add photos</button><span aria-hidden="true">→</span>
-        <button id="queue-open"><span>2</span>Check</button><span aria-hidden="true">→</span>
-        <button id="save-open"><span>3</span>Save</button>
+        <button id="new-trip">New trip</button>
+        <button id="queue-open">Check spots</button>
+        <button id="save-open">Save options</button>
       </div>
       <div class="step-options">
         <button id="options" aria-expanded="false" aria-controls="sidebar">More options</button>
@@ -43,6 +43,21 @@
         <div class="switch"><button id="show-map" aria-pressed="true">Map</button><button id="show-grid" aria-pressed="false">Grid</button></div>
         <button id="check-more">Check pins · <span id="pending"></span></button>
       </div>
+      <section id="result" hidden aria-labelledby="trip-title">
+        <div class="result-info">
+          <h1 id="trip-title"></h1>
+          <div id="trip-summary" role="status"></div>
+        </div>
+        <div class="result-actions">
+          <button id="export-copy" class="primary">Export a copy with locations</button>
+          <button id="update-folder">Update my original folder</button>
+        </div>
+        <div id="result-links">
+          <button id="check-spots">Check spots (optional)</button>
+          <button id="website-map">Add to my website map</button>
+        </div>
+        <p id="copy-hint"></p>
+      </section>
       <div id="clock-banners" role="status" hidden></div>
       <div id="task" hidden role="status">
         <span id="task-label"></span><progress id="task-progress" aria-label="Background task"></progress>
@@ -71,11 +86,11 @@
           </g>
         </svg>
       </div>
-      <h1>Welcome to Photo Atlas</h1>
-      <p>Drop a trip folder here or choose your camera and phone folders.<br>Nothing in your folders changes until you save</p>
+      <h1>Drop your trip folder here</h1>
+      <p>Include your camera and phone photos.<br>Your files stay untouched until you save.</p>
       <div class="actions"><button class="primary" id="resume-trip" hidden>Continue where you left off</button>
         <button id="discard-trip" hidden>Clear this review and start over</button>
-        <button class="primary" id="first-trip">Choose trip folders</button><button id="first-demo">Try a sample trip</button><button id="last-undo" hidden>Undo last save</button></div>
+        <button class="primary" id="first-trip">Choose folders</button><button id="first-demo">Try a sample trip</button><button id="last-undo" hidden>Undo last save</button></div>
     </section>
     <div id="desk-tools" hidden>
       <button id="clock-open">Camera clocks</button>
@@ -105,7 +120,7 @@
           <p id="save-summary" role="status"></p>
           <div id="file-options">
             <div class="save-choices">
-              <button id="save-copy" disabled><strong>Save a copy with locations</strong><span>Copy the whole folder next to the original. Your originals stay untouched.</span></button>
+              <button id="save-copy" disabled><strong>Export a copy with locations</strong><span>Copy the whole folder next to the original. Your originals stay untouched.</span></button>
               <button id="in-place" disabled><strong>Update my original folder</strong><span>Write into your original files. Review the count before you confirm.</span></button>
             </div>
             <p id="copy-name"></p>
@@ -286,17 +301,17 @@
       <div id="light-scroll"><img id="large" alt=""></div>
     </dialog>
     <header>
-      <div class="brand"><h1>Photo Atlas</h1><span id="library"></span></div>
+      <div class="brand"><h1><i class="compass" aria-hidden="true"></i>Photo Atlas</h1><span id="library"></span></div>
       <button id="help">How it works</button>
     </header>
     <dialog id="help-panel" aria-labelledby="guide">
       <h2 id="guide">How it works</h2>
       <p>Choose a pin to see just those shots. Clear the location to return to the full selection. Pick a photo below to center its recorded location. Use the arrow keys in the filmstrip to move between photos.</p>
-      <p>When you add a trip, Atlas compares camera and phone times at different stops. See why shows the matches. Undo returns to the recorded time. If there’s no clear answer, use Match photos to pick two shots from the same moment or just keep the recorded time.</p>
+      <p>Drop a folder to start, or choose folders for more options. Atlas compares stops to check each camera clock. If unsure, it asks you to match two photos or confirm the clock. Skip or Undo leaves that camera’s guesses blank. Recorded GPS and pins you set yourself stay in place.</p>
       <p>The desktop app follows one timeline across midnight. Between two known places, it estimates how far you got by the time of the shot, even across long gaps. Before the first or after the last location, it uses the nearest one for up to 1.5 hours. Long gaps and detours can put a pin far from the actual route.</p>
       <p>The shaded circle shows how far an estimate might be off. Open in Google Maps or Apple Maps sends the exact pin to that service. Satellite view uses a MapTiler key and shares the map area. Imagery stays out of website folders and offline maps.</p>
-      <p>Save a copy keeps your originals untouched. Updating originals changes their tags after you confirm. Undo restores the last saved files unless you edited them again. Keep a separate backup.</p>
-      <p>Recorded GPS and pins you confirm take priority. Check pins is optional. Use Move pin to fix a location or Undo location to return to the estimate. Nothing in your folders changes until you save.</p>
+      <p>Export a copy leaves your originals untouched. Updating originals changes their tags after you confirm. Undo restores the last saved files unless you edited them again. Keep a separate backup.</p>
+      <p>Checking spots is optional. Use Move pin to fix a location or Undo location to return to the estimate. Nothing in your folders changes until you save.</p>
       <p>No photos go on the website by default. Choose Include on website map to pick a photo. Save website folder makes a separate copy. Replace the published folder after each change. Nothing uploads automatically.</p>
       <p>Add a GPS track in Manage trips. Use the local time difference from UTC for the trip. Atlas follows recorded paths first. Where the recording breaks, it estimates between the available locations.</p>
       <p>Solid lines follow GPX. Dashes connect observations up to two hours apart. Shading indicates approximate uncertainty, scaled for visibility. Speed suggests walking or driving. A five-minute stay within 75 m counts as a stop. A break overnight may indicate a stay. Missing hours don’t count toward time spent.</p>
@@ -357,6 +372,10 @@
             </div>
           </div>
         </section>
+        <div class="actions" id="clock-answers" hidden>
+          <button id="clock-right">My camera clock was right</button>
+          <button id="clock-skip">Skip — leave these unplaced</button>
+        </div>
         <div id="evidence"></div>
         <div id="clock-visual" hidden></div>
       </details>
