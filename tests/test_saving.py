@@ -1,24 +1,17 @@
-"""Real ExifTool, generated media, no actual user folders or Photos access."""
-from contextlib import closing
 from pathlib import Path
-import os
 import subprocess
-import time
 
 import pytest
 from PIL import Image
 
-from photo_atlas import demo, library, metadata, saving, studio, writer
-from test_desktop import Native, run
-
-needs_writer = pytest.mark.skipif(not metadata.exiftool(), reason="Install ExifTool for save integration")
+from photo_atlas import demo, metadata, saving, writer
 
 
 def media(folder):
     from imageio_ffmpeg import get_ffmpeg_exe
 
     folder.mkdir(parents=True)
-    for ext, fmt in (("ARW", "TIFF"), ("HEIC", "HEIF"), ("jpg", "JPEG")):
+    for ext, fmt in (("ARW", "TIFF"), ("HEIC", "HEIF"), ("HIF", "HEIF"), ("jpg", "JPEG")):
         # Synthetic Sony TIFF layout, identified as ARW by ExifTool.
         tags = Image.Exif()
         tags[271], tags[272], tags[315], tags[274] = "SONY", "ILCE-7RM6", "Test User", 1
@@ -33,290 +26,200 @@ def media(folder):
                         "-i", "color=blue:size=80x48:rate=1", "-t", "2",
                         "-metadata", "creation_time=2026-06-18T12:00:06Z",
                         "-metadata", "title=Keep me", "-c:v", "mpeg4", str(path)], check=True)
-        writer.run(path, "-overwrite_original", "-Keys:Model=ILCE-7RM6", "-Keys:Make=SONY")
+        writer._run(["-overwrite_original", "-Keys:Model=ILCE-7RM6", "-Keys:Make=SONY", str(path)])
 
 
-def desktop(tmp_path, *, offline=True):
-    host = Native(tmp_path)
-    return studio.Studio(tmp_path / "Pictures" / "Photo Atlas", host, tmp_path / "legacy.json",
-                         offline=offline, support=tmp_path / "support")
+def faces(path):
+    regions = "".join(f"""<rdf:li rdf:parseType="Resource"><mwg-rs:Type>Face</mwg-rs:Type>
+    <mwg-rs:Extensions rdf:parseType="Resource"><apple-fi:ConfidenceLevel>{n}</apple-fi:ConfidenceLevel>
+    </mwg-rs:Extensions></rdf:li>""" for n in [84, 97])
+    xml = f"""<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Apple XMP Core 1.0">
+    <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description rdf:about="" xmlns:mwg-rs="http://www.metadataworkinggroup.com/schemas/regions/"
+    xmlns:apple-fi="http://ns.apple.com/faceinfo/1.0/">
+    <mwg-rs:Regions rdf:parseType="Resource"><mwg-rs:RegionList><rdf:Bag>{regions}</rdf:Bag>
+    </mwg-rs:RegionList></mwg-rs:Regions></rdf:Description></rdf:RDF></x:xmpmeta>""".encode()
+    exif = Image.Exif()
+    exif[271], exif[272] = "Apple", "iPhone 12 Pro"
+    exif[34665] = {36867: "2026:06:18 12:00:06"}
+    Image.new("RGB", (80, 64), "blue").save(path, format="HEIF", exif=exif.tobytes(), xmp=xml)
 
 
-def add(app, *folders):
-    handles = app.handles("folder", folders)
-    data = run(app, "discover", keys=[h["key"] for h in handles])
-    run(app, "import", scan=data["scan"], groups=[dict(start=0, name="One trip")])
-    return library.review(app.root)
+def snapshot(folder):
+    return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
 
 
-def hashes(folder):
-    return {p.relative_to(folder): saving.digest(p) for p in folder.rglob("*") if p.is_file()}
+def test_iphone_faces_and_formats(tmp_path):
+    source = tmp_path / "旅行 photos"
+    media(source)
+    faces(source / "phone.HEIC")
+    before = writer.inspect(source / "phone.HEIC")
+    regions = {k: v for k, v in before.items() if k.endswith(":RegionExtensionsConfidenceLevel")}
+    assert sorted(regions.values()) == [84, 97]
+    assert before["XMP-x:XMPToolkit"] == "Apple XMP Core 1.0"
+    demo.shot(source / "location.jpg", "2026:06:18 12:00:00", (-33.27713, 18.121305))
+    original = snapshot(source)
+    result = saving.export(saving.scan(source), tmp_path / "Downloads")
+    assert not result.skipped and not result.missing
+    assert original == snapshot(source)
+    assert snapshot(result.path).keys() == original.keys()
+    after = writer.inspect(result.path / "phone.HEIC")
+    assert all(after[k] == v for k, v in regions.items())
+    assert before["XMP-x:XMPToolkit"] == after["XMP-x:XMPToolkit"]
+    for file in sorted(original):
+        pre = writer.inspect(source / file)
+        post = writer.inspect(result.path / file)
+        assert post["File:ImageDataHash"] == pre["File:ImageDataHash"]
+        assert post["Composite:GPSLatitude"] == pytest.approx(-33.27713, abs=.000001)
+        assert post["Composite:GPSLongitude"] == pytest.approx(18.121305, abs=.000001)
+        for key, value in pre.items():
+            if key.startswith(("XMP-", "ExifIFD:", "IFD0:Artist", "Keys:")):
+                assert post[key] == value
+        if file.suffix.lower() in {".jpg", ".heic"}:
+            with Image.open(source / file) as a, Image.open(result.path / file) as b:
+                assert a.tobytes() == b.tobytes()
+    assert (result.path / "location.jpg").read_bytes() == original[Path("location.jpg")]
 
 
-def undo(app):
-    return run(app, "undo-save", batch=app.info()["undo"]["batch"], confirmed=True)
-
-
-@needs_writer
-@pytest.mark.parametrize("copy", [True, False])
-def test_formats_and_exact_undo(tmp_path, copy, monkeypatch):
-    monkeypatch.setattr(studio, "photos_access", lambda: False)
-    trip = tmp_path / "Trip 旅行"
-    media(trip / "camera")
-    (trip / "other").mkdir()
-    (trip / "other" / "notes.txt").write_bytes(b"keep")
-    Image.new("RGB", (24, 24)).save(trip / "unknown.jpg")
-    initial = hashes(trip)
-    tags = {p: writer.inspect(trip / p) for p in initial if p.parent == Path("camera")}
-    with closing(desktop(tmp_path)) as app:
-        state = add(app, trip)
-        assert len(state["items"]) == 6
-        g, = state["groups"]
-        state = library.review(app.root, dict(action="approve", camera=g["camera"], trip=g["trip"],
-                                               seconds=10806, revision=state["revision"]))
-        for item in state["items"]:
-            if item["name"] != "unknown.jpg":
-                assert item["taken"] == "2026-06-18T09:00:00"
-                state = library.review(app.root, dict(action="locate", id=item["id"], lat=-37.715513,
-                                                       lon=119.553345, revision=state["revision"]))
-        plan = app.call(dict(action="save-plan", clock=True))
-        assert plan["count"] == plan["clock"] == 5
-        assert not app.info()["remember"] and not (tmp_path / "Pictures").exists()
-        assert set((tmp_path / "support").iterdir()) == {app.root}
-        assert hashes(trip) == initial
-        result = run(app, "save-files", token=plan["token"], count=5, confirmed=not copy,
-                     mode="copy" if copy else "originals")
-        assert not app.root.exists()
-        target = saving.sibling(trip) if copy else trip
-        assert result["folders"] == [str(target)]
-        if copy:
-            assert hashes(trip) == initial
-        assert hashes(target).keys() == initial.keys()
-        assert (target / "other" / "notes.txt").read_bytes() == b"keep"
-        assert saving.digest(target / "unknown.jpg") == initial[Path("unknown.jpg")]
-        for rel, before in tags.items():
-            path = target / rel
-            now = writer.inspect(path)
-            for k in ("File:ImageDataHash", "Composite:ImageSize", "IFD0:Artist", "IFD0:Copyright",
-                      "ExifIFD:ISO", "ExifIFD:SubSecTimeOriginal", "QuickTime:Duration",
-                      "QuickTime:MediaDataSize", "ItemList:Title", "UserData:Title"):
-                if k == "QuickTime:MediaDataSize" and path.suffix.lower() == ".heic":
-                    continue  # HEIF stores EXIF itself inside mdat.
-                assert now.get(k) == before.get(k)
-            assert now["Composite:GPSLatitude"] == pytest.approx(-37.715513, abs=1e-6)
-            assert now["Composite:GPSLongitude"] == pytest.approx(119.553345, abs=1e-6)
-            if path.suffix in metadata.VIDEO:
-                assert now["QuickTime:CreateDate"] == "2026:06:18 09:00:00"
-                assert now["Keys:CreationDate"].startswith("2026:06:18 09:00:00")
-                assert "Keep me" in now.values()
-            else:
-                assert now["ExifIFD:DateTimeOriginal"] == "2026:06:18 09:00:00"
-                assert now["IFD0:Artist"] == "Test User"
-        assert app.info()["undo"]["count"] == 5
-    with closing(desktop(tmp_path)) as app:
-        assert not app.root.exists() and not app.info()["resume"]
-        assert undo(app)["count"] == 5
-        assert hashes(target) == hashes(trip) == initial
-        assert not app.info()["undo"] and not app.root.exists()
-
-
-@needs_writer
-def test_estimate_accuracy_and_disabled_time(tmp_path):
-    media(tmp_path / "mixed")
-    for path in (tmp_path / "mixed").iterdir():
-        before = writer.inspect(path)
-        writer.write(path, dict(position=[37.71, -119.5], time=None, radius=48.5))
-        after = writer.inspect(path)
-        key = "Keys:LocationAccuracyHorizontal" if path.suffix in metadata.VIDEO else "GPS:GPSHPositioningError"
-        assert after[key] == 49
-        assert after["File:ImageDataHash"] == before["File:ImageDataHash"]
-        for key in ("ExifIFD:DateTimeOriginal", "QuickTime:CreateDate", "ExifIFD:CreateDate"):
-            assert after.get(key) == before.get(key)
-
-
-def test_cache_resume_expiry_and_opt_in(tmp_path, monkeypatch):
-    monkeypatch.setattr(studio, "photos_access", lambda: False)
-    src = tmp_path / "photos"
+def test_one_failed_write_inside_batch_keeps_going(tmp_path, monkeypatch):
+    src = tmp_path / "Trip"
     demo.generate(src)
-    original = hashes(src)
-    with closing(desktop(tmp_path)) as app:
-        state = add(app, src)
-        item = next(p for p in state["items"] if p["confidence"] == "High")
-        library.review(app.root, dict(action="confirm", id=item["id"], revision=state["revision"]))
-        cache = app.root
-        assert app.info()["root"] == "" and cache.name == ".trip-cache"
-        assert set(tmp_path.iterdir()) == {src, tmp_path / "support"}
-        assert set(cache.parent.iterdir()) == {cache}
-    with closing(desktop(tmp_path)) as app:
-        assert app.info()["resume"]
-        assert not app.call(dict(action="continue"))["resume"]
-        assert {p["id"] for p in library.review(app.root)["items"] if p["manual"]} == {item["id"]}
-        prefs = dict(action="settings", grid=1, zones=[], enabled=False, offline=True)
-        assert app.call(dict(**prefs, remember=True))["remember"]
-        assert app.root != cache
-        saved = app.root
-        add(app, src)
-    with closing(desktop(tmp_path)) as app:
-        assert app.root == saved and len(library.catalog(saved)) == 23
-        assert app.call(dict(**prefs, remember=False))["resume"]
-        assert app.root == cache
-    old = time.time() - 31 * 86400
-    for p in [*cache.rglob("*"), cache]:
-        os.utime(p, (old, old))
-    with closing(desktop(tmp_path)) as app:
-        assert not cache.exists() and not app.info()["resume"]
-        assert len(library.catalog(saved)) == 23
-    assert hashes(src) == original
+    demo.shot(src / "b.jpg", "2026:06:18 23:59:59")
+    demo.shot(src / "z.jpg", "2026:06:19 00:00:01")
+    original = snapshot(src)
+    run = writer._run
+
+    def fail_one(args):
+        if "-o" in args:
+            args = [a + ".missing" if a.endswith("middle.jpg") else a for a in args]
+        return run(args)
+
+    monkeypatch.setattr(writer, "_run", fail_one)
+    result = saving.export(saving.scan(src), tmp_path / "Downloads")
+    assert result.missing == 1 and not result.skipped
+    assert (result.path / "middle.jpg").read_bytes() == (src / "middle.jpg").read_bytes()
+    assert "GPSLatitude" in metadata.python_tags(result.path / "b.jpg")
+    assert "GPSLatitude" in metadata.python_tags(result.path / "z.jpg")
+    assert original == snapshot(src)
+    assert not list(result.path.glob(".gps-*"))
 
 
-def test_unconfirmed_and_failed_writes_never_replace_files(tmp_path, monkeypatch):
-    monkeypatch.setattr(studio, "photos_access", lambda: False)
-    src = tmp_path / "photos"
+def test_damaged_output_and_stale_sources(tmp_path, monkeypatch):
+    src = tmp_path / "Trip"
     demo.generate(src)
-    initial = hashes(src)
-    with closing(desktop(tmp_path)) as app:
-        add(app, src)
-        preview = app.call(dict(action="save-plan", clock=False))
-        assert preview["count"] == 10 and preview["clock"] == 0
-        req = dict(mode="originals", token=preview["token"], count=10)
-        with pytest.raises(ValueError, match="Confirm"):
-            app.work("save-files", req)
-        with pytest.raises(ValueError, match="choices"):
-            app.work("save-files", dict(req, confirmed=True))
-        count = 0
+    demo.shot(src / "later.jpg", "2026:06:19 00:00:04")
+    folder = saving.scan(src)
+    demo.shot(src / "later.jpg", "2026:06:21 00:00:03", model="Different")
+    original = snapshot(src)
+    inspect = writer.inspect_many
 
-        def broken(path, item):
-            nonlocal count
-            count += 1
-            path.write_bytes(b"partial write on staging file")
-            if count == 2:
-                raise ValueError("simulated write failure")
-            return {}
+    def corrupt(paths):
+        rows = inspect(paths)
+        for path, row in rows.items():
+            if path.parent.name.startswith(".gps-"):
+                row["File:ImageDataHash"] = "0" * 64
+        return rows
 
-        monkeypatch.setattr(writer, "write", broken)
-        for mode in ("copy", "originals"):
-            count = 0
-            plan = app.call(dict(action="save-plan", clock=True))
-            with pytest.raises(ValueError, match="simulated"):
-                app.work("save-files", dict(mode=mode, token=plan["token"], count=10, confirmed=True))
-            assert hashes(src) == initial and app.root.exists()
-            assert not app.info()["undo"] and not saving.sibling(src).exists()
-        original_replace = os.replace
-        monkeypatch.setattr(writer, "write", lambda path, _: (path.write_bytes(b"new") and {}))
-
-        def fail_second(temp, target):
-            if Path(target).name == "Camera-1b.jpg" and Path(target).parent == src:
-                raise OSError("disk full")
-            return original_replace(temp, target)
-
-        monkeypatch.setattr(os, "replace", fail_second)
-        with pytest.raises(OSError, match="disk full"):
-            saving.save(saving.plan(app.root, app.sources), app.session.store, copy=False)
-        assert hashes(src) == initial and not app.info()["undo"]
+    monkeypatch.setattr(writer, "inspect_many", corrupt)
+    result = saving.export(folder, tmp_path / "Downloads")
+    assert result.missing == 2
+    assert snapshot(result.path) == original == snapshot(src)
 
 
-@needs_writer
-def test_stale_files_collision_and_later_edits(tmp_path, monkeypatch):
-    monkeypatch.setattr(studio, "photos_access", lambda: False)
-    src = tmp_path / "photos"
+def test_whole_folder_collisions_and_no_persistence(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    src = tmp_path / "Trip"
     demo.generate(src)
-    with closing(desktop(tmp_path)) as app:
-        add(app, src)
-        plan = saving.plan(app.root, app.sources)
-        plan["entries"] = plan["entries"][:2]
-        target = Path(plan["entries"][0]["path"])
-        old = target.read_bytes()
-        target.write_bytes(b"x" * len(old))
-        with pytest.raises(ValueError, match="changed"):
-            saving.save(plan, app.session.store, copy=False)
-        target.write_bytes(old)
-        saving.sibling(src).mkdir()
-        with pytest.raises(ValueError, match="already exists"):
-            saving.save(plan, app.session.store, copy=True)
-        info = saving.save(plan, app.session.store, copy=False)
-        assert len(info["files"]) == 2
-        Path(info["files"][1]["target"]).write_bytes(b"edited later")
-        before = hashes(src)
-        with pytest.raises(ValueError, match="since saving"):
-            saving.undo(app.session.store)
-        assert hashes(src) == before
+    (src / "Sony" / "empty").mkdir(parents=True)
+    (src / "Sony" / ".sidecar.xmp").write_bytes(b"keep")
+    demo.shot(src / "Sony" / "no time.jpg", None)
+    (src / "unreadable.jpg").write_bytes(b"not a photo")
+    before = snapshot(src)
+    downloads = tmp_path / "Downloads"
+    for suffix in ("", " 2", " 3"):
+        result = saving.export(saving.scan(src))
+        assert result.path == downloads / ("Trip (with locations)" + suffix)
+        assert result.missing == 2 and not result.skipped
+        assert (result.path / "Sony" / "empty").is_dir()
+        assert before.keys() == snapshot(result.path).keys()
+        for name, data in before.items():
+            if name.name != "middle.jpg":
+                assert (result.path / name).read_bytes() == data
+    assert snapshot(src) == before
+    assert set(tmp_path.iterdir()) == {src, downloads}
+    assert len(list(downloads.iterdir())) == 3
 
 
-def test_scope_filters_and_unknowns(tmp_path, monkeypatch):
-    monkeypatch.setattr(studio, "photos_access", lambda: False)
-    src = tmp_path / "photos"
+def test_missing_exiftool_and_no_gps(tmp_path, monkeypatch):
+    monkeypatch.setattr(metadata, "exiftool", lambda: None)
+    folder = tmp_path / "Trip"
+    demo.generate(folder)
+    data = saving.scan(folder)
+    assert len([p for p in data.photos if p.position]) == 3
+    result = saving.export(data, tmp_path / "Downloads")
+    assert result.missing == 1
+    assert snapshot(folder) == snapshot(result.path)
+    (folder / "first.jpg").unlink()
+    (folder / "last.jpg").unlink()
+    data = saving.scan(folder)
+    assert not data.photos[0].position
+    assert snapshot(folder) == snapshot(saving.export(data, tmp_path / "Downloads").path)
+
+
+def test_link_not_followed_and_no_export_inside_source(tmp_path):
+    src = tmp_path / "Trip"
     demo.generate(src)
-    with closing(desktop(tmp_path)) as app:
-        state = add(app, src)
-        first = next(p for p in state["items"] if p["confidence"] == "High")
-        first["confidence"] = "Low"
-        monkeypatch.setattr(library, "review", lambda _: state)
-        assert len(saving.plan(app.root, app.sources)["entries"]) == 9
-        all_estimates = saving.plan(app.root, app.sources, estimates=True)["entries"]
-        assert len(all_estimates) == 10
-        assert all("Unknown" not in p["path"] for p in all_estimates)
+    with pytest.raises(ValueError):
+        saving.export(saving.scan(src), src / "Downloads")
+    assert not (src / "Downloads").exists()
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "private").write_bytes(b"private")
+    try:
+        (src / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        return  # Windows may disallow creating symlinks.
+    result = saving.export(saving.scan(src), tmp_path / "Downloads")
+    assert result.skipped == 1 and not (result.path / "link").exists()
 
 
-@needs_writer
-def test_resume_in_place_verify_missing_file_and_undo(tmp_path, monkeypatch):
-    monkeypatch.setattr(studio, "photos_access", lambda: False)
-    src = tmp_path / "photos"
-    demo.generate(src)
-    before = hashes(src)
-    with closing(desktop(tmp_path)) as app:
-        state = add(app, src)
-        queue = [p for p in state["items"] if p["confidence"] != "Verified"]
-        for p in queue[:3]:
-            state = library.review(app.root, dict(action="confirm", id=p["id"], revision=state["revision"]))
-        app.call(dict(action="cursor", id=queue[5]["id"]))
-    with closing(desktop(tmp_path)) as app:
-        assert app.info()["resume"] and app.info()["cursor"] == queue[5]["id"]
-        app.call(dict(action="continue"))
-        req = app.call(dict(action="save-plan", clock=True))
-        run(app, "save-files", token=req["token"], mode="originals", count=10, confirmed=True)
-        assert not app.root.exists() and len(hashes(src)) == len(before)
-        info = saving.last(app.session.store)
-        saving.verify_batch(info["files"], "saved")
-        # A missing target should be recoverable without overwriting later changes.
-        for row in info["files"][3:6]:
-            Path(row["target"]).unlink()
-        undo(app)
-        assert hashes(src) == before and not app.root.exists()
+def test_84_photo_batch_and_no_new_metadata(tmp_path):
+    from datetime import datetime, timedelta
+    src = tmp_path / "SF"
+    src.mkdir()
+    start = datetime(2026, 6, 18, 23, 59, 52)
+    for i in range(84):
+        gps = {0: (37, -122), 83: (37.83, -121.17)}.get(i)
+        demo.shot(src / f"{i:02}.jpg", (start + timedelta(seconds=i)).strftime("%Y:%m:%d %H:%M:%S"),
+                  gps, model="Apple" if i % 3 else "Sony")
+    original = snapshot(src)
+    data = saving.scan(src)
+    assert sum(p.position is not None and not p.original for p in data.photos) == 82
+    progress = []
+    result = saving.export(data, tmp_path / "Downloads", progress.append)
+    assert result.missing == result.skipped == 0
+    assert len(progress) == 84 and sorted(progress) == progress and progress[-1] == 1
+    assert original == snapshot(src)
+    for i, path in enumerate(sorted(result.path.iterdir())):
+        tags = metadata.python_tags(path)
+        assert (tags["GPSLatitude"], tags["GPSLongitude"]) == pytest.approx(
+            (37 + i * .01, -122 + i * .01), abs=1e-6
+        )
+        assert tags["DateTimeOriginal"] == (start + timedelta(seconds=i)).strftime("%Y:%m:%d %H:%M:%S")
+    assert not any(k.startswith("XMP-") for k in writer.inspect(result.path / "32.jpg"))
 
 
-def test_silent_missing_destination_rolls_back(tmp_path, monkeypatch):
-    monkeypatch.setattr(studio, "photos_access", lambda: False)
-    src = tmp_path / "photos"
-    demo.generate(src)
-    original = hashes(src)
-    with closing(desktop(tmp_path)) as app:
-        add(app, src)
-        plan = saving.plan(app.root, app.sources)
-        monkeypatch.setattr(writer, "write", lambda path, _: path.write_bytes(b"synthetic data") and {})
-        replace = os.replace
-
-        def missing(temp, path):
-            replace(temp, path)
-            if path == src / "Camera-2b.jpg":
-                path.unlink()
-
-        monkeypatch.setattr(os, "replace", missing)
-        with pytest.raises(ValueError, match="missing"):
-            saving.save(plan, app.session.store, copy=False)
-        assert hashes(src) == original
-        assert not app.info()["undo"]
-
-
-def test_native_drop_only_accepts_host_folders(tmp_path):
-    from photo_atlas.desktop import Native as Host
-    host = Host()
-    folder = tmp_path / "trip"
-    folder.mkdir()
-    note = tmp_path / "other.txt"
-    note.write_text("unchanged", "utf8")
-    host.drops = dict(paths=[("trip", str(folder)), ("note", str(note)), ("other", "relative")])
-    with closing(desktop(tmp_path)) as app:
-        app.native = host
-        (handle,) = app.call(dict(action="dropped", paths=[str(tmp_path)]))
-        assert app.paths("folder", [handle["key"]]) == [folder.resolve()]
-        assert not host.drops["paths"] and not app.root.exists()
+def test_repeated_face_values_and_toolkit_label(tmp_path):
+    path = tmp_path / "phone.HEIC"
+    faces(path)
+    before = writer.inspect(path)
+    # Reading never merges multiple region values. Renumbering copies or
+    # regenerating an encoder label has no effect on the equivalence check.
+    other = dict(before)
+    other["XMP-x:XMPToolkit"] = "Another encoder"
+    region = "XMP-mwg-rs:Copy1:RegionExtensionsConfidenceLevel"
+    value = other.pop(region)
+    other[region.replace("Copy1", "Copy8")] = value
+    assert writer._preserved(before) == writer._preserved(other)
+    other[region.replace("Copy1", "Copy8")] = 0
+    assert writer._preserved(before) != writer._preserved(other)

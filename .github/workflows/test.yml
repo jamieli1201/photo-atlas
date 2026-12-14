@@ -17,13 +17,7 @@ jobs:
       - name: Install ExifTool for integration coverage
         run: python packaging/exiftool.py
       - run: python -m pip install -e ".[test]"
-      - run: python -m pytest -q tests/test_atlas.py tests/test_recovery.py tests/test_publisher.py
-      - run: python -m pip install "numpy>=1.26,<3" "opencv-python-headless>=4.10,<5"
       - run: python -m playwright install chromium
       - run: python -m pip install "pytest-github-actions-annotate-failures>=0.3,<1"
       - run: python -m pytest -q -rfE
       - run: photo-atlas app --self-test
-      - run: photo-atlas doctor
-      - run: photo-atlas demo --no-serve
-      - run: photo-atlas demo --explorer --no-serve
-      - run: photo-atlas demo --explorer --offline --no-serve

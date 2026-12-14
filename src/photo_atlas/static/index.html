@@ -6,543 +6,75 @@
   <title>Photo Atlas</title>
   <link rel="icon" href="./favicon.ico">
   <link rel="stylesheet" href="./style.css">
-  <script src="./viewer.js" defer></script>
+  <link rel="stylesheet" href="./vendor/maplibre-gl.css">
+  <script src="./map.js" defer></script>
+  <script src="./app.js" defer></script>
 </head>
 <body>
   <main>
-    <aside id="sidebar" hidden>
-      <h2>More options</h2>
-      <nav aria-label="Trip tools">
-        <button id="all-trips" aria-current="page" data-icon="albums">Trips</button>
-        <button id="places-open" data-icon="pin">Places</button>
-        <button id="search-open" data-icon="search">Search</button>
-        <button id="public-open" data-icon="globe">Website map <span id="marked"></span></button>
-      </nav>
-      <div class="list-head">My trips <button id="organize">Manage</button></div>
-      <div id="trip-list"></div>
-      <button id="end-demo" hidden>Return to my photos</button>
-      <button id="open-tools">Maps and more</button>
-      <div id="reading"></div>
-    </aside>
-    <nav id="steps" hidden aria-label="Trip tools">
-      <div class="signature"><i class="compass" aria-hidden="true"></i><span>Photo Atlas</span></div>
-      <div class="step-list">
-        <button id="new-trip">New trip</button>
-        <button id="queue-open">Check spots</button>
-        <button id="save-open">Save options</button>
-      </div>
-      <div class="step-options">
-        <button id="options" aria-expanded="false" aria-controls="sidebar">More options</button>
-        <button id="settings-open">Settings</button>
-      </div>
-    </nav>
-    <section id="studio-bar" hidden>
-      <div class="bar">
-        <div class="heading"><h1 id="section-name">Trips</h1><p id="totals"></p><p id="purpose">Check the location of each photo.</p><small>Nothing in your folders changes until you save</small></div>
-        <button id="sample-website" hidden>Try the website map</button>
-        <div class="switch"><button id="show-map" aria-pressed="true">Map</button><button id="show-grid" aria-pressed="false">Grid</button></div>
-        <button id="check-more">Check pins · <span id="pending"></span></button>
-      </div>
-      <section id="result" hidden aria-labelledby="trip-title">
-        <div class="result-info">
-          <h1 id="trip-title"></h1>
-          <div id="trip-summary" role="status"></div>
-        </div>
-        <div class="result-actions">
-          <button id="export-copy" class="primary">Export a copy with locations</button>
-          <button id="update-folder">Update my original folder</button>
-        </div>
-        <div id="result-links">
-          <button id="check-spots">Check spots (optional)</button>
-          <button id="website-map">Add to my website map</button>
-        </div>
-        <p id="copy-hint"></p>
-      </section>
-      <div id="clock-banners" role="status" hidden></div>
-      <div id="task" hidden role="status">
-        <span id="task-label"></span><progress id="task-progress" aria-label="Background task"></progress>
-        <button id="pause-task">Pause</button><button id="stop-task">Cancel</button>
-      </div>
-      <div id="notice" role="status" hidden><span></span><button aria-label="Dismiss notification">×</button></div>
-    </section>
-    <section id="empty" hidden>
-      <div class="welcome-art" aria-hidden="true">
+    <section id="home">
+      <div class="art" aria-hidden="true">
         <svg viewBox="0 0 396 182" fill="none">
-          <defs><clipPath id="print"><rect x="77" y="13" width="242" height="152" rx="10"/></clipPath></defs>
+          <defs>
+            <linearGradient id="sky" x2="0" y2="1">
+              <stop stop-color="var(--light)"/><stop offset="1" stop-color="var(--sunset)"/>
+            </linearGradient>
+            <clipPath id="print"><rect x="77" y="13" width="242" height="152" rx="10"/></clipPath></defs>
           <g stroke="currentColor" opacity=".32">
             <path d="M0 110Q31 95 37 68T80 34 M4 120Q41 104 46 72T95 40 M10 130Q51 114 55 78T104 47 M22 137Q61 120 65 84T111 57"/>
             <path d="M294 150Q391 139 349 104T386 23 M304 159Q401 145 360 100T392 35 M311 168Q410 151 371 97T396 48"/>
           </g>
           <g clip-path="url(#print)">
-            <path fill="var(--soft)" d="M77 13h242v152H77z"/>
-            <circle cx="240" cy="53" r="21" fill="var(--bg)"/>
-            <path fill="currentColor" opacity=".27" d="m77 118 54-51 18 11 25-30 31 41 40-13 33 17 41-41v113H77Z"/>
-            <path fill="currentColor" opacity=".66" d="m77 86 40 2 44 28 62-22 19-13 77 42v42H77Z"/>
-            <path fill="currentColor" d="M77 111q84 29 134 16t108-29v67H77Z"/>
-            <path stroke="var(--bg)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="4 6" d="M93 142c55 11 69-22 106-10s63-16 83-21"/>
-            <circle cx="93" cy="142" r="4" fill="var(--bg)"/>
-            <path d="M282 110q-17-17-17-28a17 17 0 0 1 34 0q0 11-17 28Z" fill="var(--bg)"/>
-            <circle cx="282" cy="82" r="7" fill="currentColor"/>
+            <path fill="url(#sky)" d="M77 13h242v152H77z"/>
+            <circle cx="128" cy="48" r="21" fill="var(--paper)"/>
+            <path fill="var(--ridge)" d="m77 118 54-51 18 11 25-30 31 41 40-13 33 17 41-41v113H77Z"/>
+            <path fill="var(--hills)" d="m77 86 40 2 44 28 62-22 19-13 77 42v42H77Z"/>
+            <path fill="var(--forest)" d="M77 111q84 29 134 16t108-29v67H77Z"/>
+            <path stroke="var(--paper)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="4 6" d="M93 142c55 11 69-22 106-10s63-16 83-21"/>
+            <circle cx="93" cy="142" r="4" fill="var(--paper)"/>
+            <path d="M282 110q-17-17-17-28a17 17 0 0 1 34 0q0 11-17 28Z" fill="var(--paper)"/>
+            <circle cx="282" cy="82" r="7" fill="var(--pin)"/>
           </g>
         </svg>
       </div>
-      <h1>Drop your trip folder here</h1>
-      <p>Include your camera and phone photos.<br>Your files stay untouched until you save.</p>
-      <div class="actions"><button class="primary" id="resume-trip" hidden>Continue where you left off</button>
-        <button id="discard-trip" hidden>Clear this review and start over</button>
-        <button class="primary" id="first-trip">Choose folders</button><button id="first-demo">Try a sample trip</button><button id="last-undo" hidden>Undo last save</button></div>
+      <h1>Drop a folder of photos here</h1>
+      <p>Include a few photos with GPS to locate the rest.</p>
+      <button id="pick" class="primary">Choose folder</button>
     </section>
-    <div id="desk-tools" hidden>
-      <button id="clock-open">Camera clocks</button>
-      <button id="layers-open">Routes &amp; maps</button>
-      <button id="analyze">Analyze</button>
-      <button id="more-help">Help</button>
-    </div>
-    <div id="queue-tip" hidden>
-      <div class="check-count"><strong id="checked" aria-live="polite"></strong><progress id="check-progress" aria-label="Photos checked"></progress></div>
-      <div id="pin-actions">
-        <button id="right-pin" class="primary" aria-keyshortcuts="Enter">Looks right <kbd>Enter</kbd></button>
-        <button id="move-pin" aria-keyshortcuts="M">Move pin <kbd>M</kbd></button>
-        <button id="skip" aria-keyshortcuts="S">Skip <kbd>S</kbd></button>
+    <section id="busy" hidden>
+      <h1 id="task">Reading photos</h1>
+      <progress id="progress" max="100" aria-labelledby="task"></progress>
+    </section>
+    <section id="ready" hidden>
+      <h1 id="summary"></h1>
+      <div id="map-shell" aria-label="Photo locations" role="region">
+        <div id="map"></div>
+        <div id="pins"></div>
+        <span id="map-note">Photo positions</span>
       </div>
-      <button id="done-check">Done for now</button>
-    </div>
-    <div id="grid" aria-label="Photo grid" hidden></div>
-    <div id="nothing" hidden></div>
-    <button id="zoom-open" hidden>View full photo</button>
-    <dialog id="panel" aria-labelledby="panel-title">
-      <div class="panel-bar">
-        <div id="panel-steps" class="step-list" aria-label="Trip steps" hidden></div>
-        <div class="bar"><h2 id="panel-title"></h2><button id="done-panel" aria-label="Close panel" title="Close panel">×</button></div>
-      </div>
-      <div id="panel-body">
-        <section id="finish" hidden>
-          <p id="save-summary" role="status"></p>
-          <div id="file-options">
-            <div class="save-choices">
-              <button id="save-copy" disabled><strong>Export a copy with locations</strong><span>Copy the whole folder next to the original. Your originals stay untouched.</span></button>
-              <button id="in-place" disabled><strong>Update my original folder</strong><span>Write into your original files. Review the count before you confirm.</span></button>
-            </div>
-            <p id="copy-name"></p>
-            <label for="save-scope">Write locations to</label>
-            <select id="save-scope">
-              <option value="likely">Only photos I checked or that are very likely</option>
-              <option value="all">All estimated locations</option>
-            </select>
-            <label><input type="checkbox" id="fix-times" checked>Also fix the camera clock times</label>
-            <p>Files without a location stay unchanged. Estimates include a distance in meters. Saving replaces the previous Undo.</p>
-          </div>
-          <div class="website-choice">
-            <button id="publish-open">Add photos to my website map</button>
-            <p>Exports a folder for your website. Locations are blurred to about 1 km, your home area is hidden, and personal details are removed.</p>
-            <small id="website-warning"></small>
-          </div>
-        </section>
-        <section id="confirm-files" hidden>
-          <p id="file-warning"></p><p id="file-paths"></p>
-          <div class="actions"><button id="cancel-files">Go back without changing files</button>
-            <button id="confirm-files-button" class="primary">Edit original files</button></div>
-        </section>
-        <section id="preferences" hidden>
-          <p>Choose what Photo Atlas remembers and which tools to use.</p>
-          <div class="tabs"><button data-tab="storage">Trips</button><button data-tab="privacy">Privacy</button>
-            <button data-tab="extras">AI &amp; maps</button><button data-tab="health">System check</button><button data-tab="tools">More options</button></div>
-          <div id="storage">
-            <div id="memory-options">
-              <label><input type="checkbox" id="remember-trips">Remember my trips across sessions</label>
-              <p>Off keeps one unfinished trip for up to 30 days. Saving clears it. Turn this on for search, AI and place history. Switch it back off to resume an unfinished trip.</p>
-            </div>
-            <div id="memory-path"><h3>Remembered trips</h3><p id="current-path"></p>
-            <button id="pick-library">Choose where to remember trips</button>
-            <p>Choose an empty folder or reopen a folder Photo Atlas used before.</p></div>
-            <button id="undo-save" hidden>Undo last save</button><button id="show-log" hidden>Show save log in folder</button>
-            <label><input type="checkbox" id="local-only">Offline only</label>
-            <p>Online maps send the area in view to OpenFreeMap. Offline mode uses downloaded maps or a coordinate grid.</p>
-            <div class="actions"><button id="demo-start">Explore a sample</button><button id="demo-signs">Sample with matching signs</button>
-              <button id="xmp">Write confirmed XMP copies</button></div>
-            <p id="xmp-note">XMP files go in a separate folder. No file beside an original is changed.</p>
-          </div>
-          <div id="privacy" hidden>
-            <h3>Hide places from my website</h3>
-            <p>Click your home on the map to keep photos inside the circle and photos without a location out of the gallery.</p>
-            <div id="zone-map" class="mini-map"></div>
-            <div class="settings-row">
-              <label>Latitude<input type="number" step="any" id="zone-lat"></label>
-              <label>Longitude<input type="number" step="any" id="zone-lon"></label>
-              <label>Radius (m)<input type="number" min="1" id="zone-size" value="1000"></label>
-              <button id="add-zone">Add circle</button>
-            </div>
-            <div id="zones"></div>
-            <div class="settings-row"><label>Website grid (km)<input type="number" min=".1" max="100" step=".1" id="grid-km"></label>
-            <button id="config-import">Load privacy file</button></div>
-            <p id="config-error" role="alert"></p>
-          </div>
-          <div id="extras" hidden>
-            <h3>Satellite view</h3>
-            <p>Paste a <a href="https://cloud.maptiler.com/account/keys/" target="_blank" rel="noreferrer">free MapTiler key</a> once. It stays on this device and goes only to MapTiler. Satellite requests share the area in view and count toward your plan.</p>
-            <div class="actions"><label>MapTiler key <input id="sat-key" type="password" autocomplete="off" maxlength="128"></label>
-              <button id="save-key">Save key on this device</button><button id="clear-key">Clear key</button></div>
-            <div id="memory-ai"><h3>Local photo search</h3>
-            <p>Optional. Download a 1.71 GB model plus the AI runtime if needed (several GB, depending on your GPU). Your photos stay on this computer.</p>
-            <label id="gpu-option"><input id="cuda" type="checkbox">Use NVIDIA acceleration (Windows)</label>
-            <label><input type="checkbox" id="use-ai">Enable AI tools</label>
-            <div class="actions"><button id="download-ai">Download AI pack</button><button id="run-index">Index photos</button></div>
-            <p id="ai-summary"></p></div>
-            <h3>Offline maps</h3><div id="pack-list"></div>
-            <div class="actions"><button id="pick-map">Import offline map</button><button id="get-regions">Browse free maps</button></div>
-            <div id="region-row" hidden><select id="regions" aria-label="Region and size"></select><button id="download-region">Download region</button></div>
-            <p>Downloads use the Coalition map catalog. Local maps never go into the website folder.</p>
-          </div>
-          <div id="health" hidden>
-            <h3>System check</h3><p id="check-report">Check the photo reader, graphics processor, local search and offline maps.</p>
-            <div class="actions"><button id="check">Run check</button><button id="fix" hidden>Fix AI setup</button></div>
-            <section id="updates">
-              <h3>Photo Atlas <span id="app-version"></span></h3>
-              <label><input id="allow-updates" type="checkbox">Allow manual update checks</label>
-              <p id="update-hint">Check GitHub for stable releases. Nothing installs automatically.</p>
-              <div class="actions"><button id="check-update" disabled>Check for updates</button></div>
-              <p id="update-result" role="status"></p>
-              <section id="release" hidden>
-                <h4>Release notes</h4>
-                <div id="release-notes" tabindex="0" aria-label="Release notes"></div>
-                <details><summary>Expected SHA-256</summary><code id="expected-sum"></code></details>
-                <button id="download-update" disabled>Download and verify</button>
-              </section>
-            </section>
-          </div>
-          <div id="tools" hidden>
-            <h3>Trip tools</h3><p>Open a tool to work with your photos. Save any settings changes first.</p>
-            <div class="actions">
-              <button data-open="organize">GPS tracks, rename, merge or split</button>
-              <button data-open="clock-open">Camera clocks</button>
-              <button data-open="layers-open">Routes and maps</button>
-              <button data-open="search-open">Search photos</button>
-              <button data-open="places-open">Places and comparisons</button>
-              <button data-open="options">Ratings, filters and playback</button>
-              <button data-open="analyze">Analyze trips</button>
-              <button data-open="more-help">How it works</button>
-            </div>
-          </div>
-          <div class="actions"><button id="save-settings" class="primary">Save settings</button></div>
-        </section>
-        <section id="wizard" hidden>
-          <p>Choose the folders or card from one trip so Atlas can match your camera and phone photos.</p>
-          <p>Nothing in your folders changes until you save</p>
-          <div id="devices"></div><div id="sources"></div>
-          <div class="actions"><button id="pick-folder">Choose more folders</button></div>
-          <p id="discovered"></p>
-          <label id="separate-row" hidden><input id="separate-trips" type="checkbox">Use separate timelines for these trips</label>
-          <div id="proposals"></div>
-          <div id="apple-box" hidden>
-            <label><input id="apple" type="checkbox">Also add iPhone photos from these dates</label>
-            <p id="apple-summary"></p>
-            <div id="apple-options" hidden>
-              <p>Allow Photos access if asked. Atlas copies originals with GPS when available. iCloud downloads may take time. Nothing in Photos is edited.</p>
-              <div class="settings-row"><label>From<input id="apple-from" type="date"></label><label>Through<input id="apple-to" type="date"></label></div>
-              <div class="actions"><button id="albums">Read albums</button><select aria-label="Photos album" id="album"><option value="">Use dates</option></select></div>
-            </div>
-          </div>
-          <details id="import-more"><summary>More options</summary>
-            <label><input id="copy-source" type="checkbox">Keep working copies after ejecting a card. Reconnect it to save.</label>
-            <label><input id="refresh-source" type="checkbox">Read unchanged files again</label>
-            <button id="detect">Check cards</button>
-          </details>
-          <div class="actions"><button class="primary" id="begin-import">Import</button></div>
-        </section>
-        <section id="management" hidden>
-          <p>Organize your trips and add recorded routes to improve location estimates.</p>
-          <label>Trip<select id="source-trip"></select></label>
-          <div class="settings-row"><label>Name<input id="rename-value" maxlength="100"></label><button id="rename">Rename</button></div>
-          <h3>Split by camera time</h3><p>Tracks and clock approvals stay with the first trip.</p>
-          <div class="settings-row"><label>Start second trip at<select id="split-at"></select></label>
-          <label>New name<input id="split-name" maxlength="100"></label><button id="split">Split</button></div>
-          <h3>Merge trips</h3><p>Combines photos and tracks. Review camera clocks again after merging.</p>
-          <div class="settings-row"><label>Move into<select id="merge-to"></select></label><button id="merge">Merge</button></div>
-          <h3>GPS tracks</h3><p>Leave the time difference blank to use the trip’s recorded time zone.</p>
-          <div class="settings-row"><label>Hours from UTC<input id="track-offset" placeholder="-07:00"></label>
-          <button id="add-track">Add GPX files</button><button id="clear-tracks">Remove tracks</button></div>
-        </section>
-        <section id="search-box" hidden>
-          <p>Find photos by filename, trip, date or camera.</p>
-          <form id="find-form" class="actions"><input id="find" type="search" placeholder="Filename, trip, date, lens or camera" aria-label="Search remembered trips"><button class="primary">Find</button></form>
-          <p id="ai-off">To search by what’s in the picture, enable local AI in Settings.</p>
-        </section>
-        <section id="map-options" hidden><p>Choose the map, routes and stops to show on your trip.</p></section>
-        <section id="share-picks" hidden>
-          <p>Pick photos for your website map. The preview only changes your selection here.</p>
-          <div class="actions">
-            <label>Trip<select id="pick-trip"></select></label>
-            <button id="favorites">Use my favorites</button><button id="clear-picks">Clear selection</button>
-          </div>
-          <p id="selection-count" role="status"></p>
-          <div id="pick-grid" aria-label="Choose website photos"></div>
-          <div class="actions"><button id="next-share" class="primary">Continue</button></div>
-        </section>
-        <section id="share-home" hidden>
-          <div id="home-fields"></div>
-          <div class="actions"><button class="primary" id="save-home">Save circle and preview</button>
-            <button id="skip-home">Continue without a circle</button><button id="back-picks">Back to photos</button></div>
-        </section>
-        <section id="publication" hidden>
-          <p>Preview the exact photos, rounded pins and routes. Saving creates a new <strong>photo-atlas</strong> folder inside the folder you choose. Nothing uploads.</p>
-          <label><input id="include-routes" type="checkbox">Include approximate routes</label>
-          <p id="public-report" role="status"></p><p id="risks"></p>
-          <div id="public-map" class="mini-map"></div>
-          <div id="public-grid"></div>
-          <div class="actions"><button id="write-export" class="primary" disabled>Save website folder</button><button id="revise-picks">Change photos</button><button id="refresh-preview">Refresh preview</button><button id="edit-zones">Privacy zones</button></div>
-        </section>
-      </div>
-      <p id="panel-error" role="alert"></p>
-    </dialog>
-    <dialog id="light" aria-label="Full photo">
-      <div class="bar"><span id="light-title"></span><button id="light-prev" aria-label="Previous photo">←</button><button id="zoom-less" aria-label="Zoom out">−</button>
-        <button id="zoom-fit">Fit</button><button id="zoom-more" aria-label="Zoom in">＋</button><button id="light-next" aria-label="Next photo">→</button>
-        <button id="exit-light" aria-label="Close full photo">×</button></div>
-      <div id="light-scroll"><img id="large" alt=""></div>
-    </dialog>
-    <header>
-      <div class="brand"><h1><i class="compass" aria-hidden="true"></i>Photo Atlas</h1><span id="library"></span></div>
-      <button id="help">How it works</button>
-    </header>
-    <dialog id="help-panel" aria-labelledby="guide">
-      <h2 id="guide">How it works</h2>
-      <p>Choose a pin to see just those shots. Clear the location to return to the full selection. Pick a photo below to center its recorded location. Use the arrow keys in the filmstrip to move between photos.</p>
-      <p>Drop a folder to start, or choose folders for more options. Atlas compares stops to check each camera clock. If unsure, it asks you to match two photos or confirm the clock. Skip or Undo leaves that camera’s guesses blank. Recorded GPS and pins you set yourself stay in place.</p>
-      <p>The desktop app follows one timeline across midnight. Between two known places, it estimates how far you got by the time of the shot, even across long gaps. Before the first or after the last location, it uses the nearest one for up to 1.5 hours. Long gaps and detours can put a pin far from the actual route.</p>
-      <p>The shaded circle shows how far an estimate might be off. Open in Google Maps or Apple Maps sends the exact pin to that service. Satellite view uses a MapTiler key and shares the map area. Imagery stays out of website folders and offline maps.</p>
-      <p>Export a copy leaves your originals untouched. Updating originals changes their tags after you confirm. Undo restores the last saved files unless you edited them again. Keep a separate backup.</p>
-      <p>Checking spots is optional. Use Move pin to fix a location or Undo location to return to the estimate. Nothing in your folders changes until you save.</p>
-      <p>No photos go on the website by default. Choose Include on website map to pick a photo. Save website folder makes a separate copy. Replace the published folder after each change. Nothing uploads automatically.</p>
-      <p>Add a GPS track in Manage trips. Use the local time difference from UTC for the trip. Atlas follows recorded paths first. Where the recording breaks, it estimates between the available locations.</p>
-      <p>Solid lines follow GPX. Dashes connect observations up to two hours apart. Shading indicates approximate uncertainty, scaled for visibility. Speed suggests walking or driving. A five-minute stay within 75 m counts as a stop. A break overnight may indicate a stay. Missing hours don’t count toward time spent.</p>
-      <p>Play follows the selected trip or all visible trips, skipping recording gaps. Choose part of a trip to jump to it. Filters limit photos. The route gives context for each remaining trip.</p>
-      <p>Places group photos within 100 m of a reference shot. An excursion, another trip or a two-hour gap starts a new visit. Profiles rank places by matching photos. Time covers observed visits. Pick a visit for its settings. I use the most common focal length, aperture and shutter speed. Ratings start from embedded metadata when available and stay on this computer. Compare uses the original framing of each preview.</p>
-      <div id="ai-guide" hidden>
-        <p>Aligned slider matches details in two preview copies. Shading marks the part of the first frame outside the shared area. If the perspectives differ too much, Atlas keeps the original slider. No model download is needed for alignment.</p>
-        <p>Photo search downloads a 1.71 GB model once. It reads local previews. Pause and resume at any time. Reindex after imports or location changes to find new pairs. Your photos and searches stay on this computer.</p>
-        <p>Search and Similar photos rank the current filters by visual similarity. The score is a comparison, not a probability. Clear search to return to the timeline.</p>
-        <p>Atlas checks whether details line up in two photos. Numbered points identify the same details in each photo. Generic scenes and weak matches cannot supply a pin. A shared view can span a large distance. Ignore wrong pairs or set the pin yourself.</p>
-        <p>Matching phone photos may be minutes apart. They help distinguish time zones. Close shots refine the time. Only bursts can establish gradual clock drift. Check your website preview before sharing estimated pins.</p>
-      </div>
-      <p id="demo-note" hidden>The demo camera runs 3 hours and 6 seconds fast. Only the ten phone photos contain GPS. All the images are synthetic.</p>
-      <p>The reader appears below each preview. Videos have metadata only. Some raw files have no usable embedded preview.</p>
-      <p>Installed maps load from this computer. Choose Online to request visible areas from OpenFreeMap. Offline mode disables online maps. The grid, pins and playback work outside a pack’s coverage.</p>
-      <p id="browser-guide">To see new imports, reload this page. To stop the viewer, press Ctrl+C in the terminal.</p>
-      <form method="dialog"><button>Close</button></form>
-    </dialog>
-    <p id="status" role="status">Opening photos…</p>
-    <div id="viewer" hidden>
-      <section id="ai-tools" aria-label="Local photo search" hidden>
-        <form id="search-form" role="search">
-          <input id="query" type="search" placeholder="Search photos, e.g. deer at sunset" aria-label="Search by photo content" maxlength="180" autocomplete="off">
-          <button id="search" class="primary">Search</button>
-          <button id="clear-search" type="button" hidden>Clear search</button>
-        </form>
-        <div class="index-control">
-          <span id="ai-state" role="status"></span>
-          <progress id="progress" aria-label="Index progress" hidden></progress>
-          <button id="index">Index photos</button>
-        </div>
-        <div id="ranking" hidden>
-          <span id="result-label" role="status"></span>
-          <button id="more" hidden>Show more</button>
-        </div>
-        <p id="ai-error" role="alert"></p>
-      </section>
-      <details id="clocks" hidden>
-        <summary>Camera clocks <span id="clock-count"></span></summary>
-        <p id="clock-intro">Check when your camera and phone were used at the same stops.</p>
-        <div class="clock-form">
-          <label>Trip and camera<select id="group" autocomplete="off"></select></label>
-          <label>Clock error<input id="delta" placeholder="+00:00:00" autocomplete="off" aria-describedby="clock-note"></label>
-          <button id="approve" class="primary">Apply correction</button>
-          <button id="revoke" hidden>Remove approval</button>
-        </div>
-        <p id="clock-note"></p>
-        <section id="clock-picker" aria-labelledby="clock-prompt" hidden>
-          <p id="clock-prompt" role="status"></p>
-          <div id="clock-columns">
-            <div>
-              <h3 id="clock-phone-title">Phone</h3>
-              <div id="clock-phones" role="group" aria-labelledby="clock-phone-title"></div>
-            </div>
-            <div>
-              <h3 id="clock-shot-title">Camera</h3>
-              <div id="clock-shots" role="group" aria-labelledby="clock-shot-title"></div>
-            </div>
-          </div>
-        </section>
-        <div class="actions" id="clock-answers" hidden>
-          <button id="clock-right">My camera clock was right</button>
-          <button id="clock-skip">Skip — leave these unplaced</button>
-        </div>
-        <div id="evidence"></div>
-        <div id="clock-visual" hidden></div>
-      </details>
-      <p id="message" role="status"></p>
-      <div class="filters">
-        <label>Trip<select id="trip" autocomplete="off"><option value="">All trips</option></select></label>
-        <label>Show
-          <select id="scope" autocomplete="off">
-            <option value="all">All media</option>
-            <option value="public">Website photos</option>
-            <option value="gpx">GPX estimates</option>
-            <option value="gps">With GPS</option>
-            <option value="missing">Without GPS</option>
-            <option value="review">Check pins</option>
-            <option>Verified</option>
-            <option>High</option>
-            <option>Moderate</option>
-            <option>Low</option>
-            <option>Unknown</option>
-          </select>
-        </label>
-        <label>Camera
-          <select id="camera" autocomplete="off"><option value="">All cameras</option></select>
-        </label>
-        <button id="clear" hidden>Clear location</button>
-        <button id="reset">Reset view</button>
-      </div>
-      <details id="profiles">
-        <summary>Places &amp; settings <span id="profile-count"></span></summary>
-        <p>Explore the places you visited, compare photos and see which settings you used.</p>
-        <div class="settings-row">
-          <label>Focal length<select id="focal"></select></label>
-          <label>Aperture<select id="aperture"></select></label>
-          <label>Lens<select id="lens"></select></label>
-          <label>Minimum rating<select id="minimum"><option value="">Any rating</option>
-            <option value="1">1+</option><option value="2">2+</option><option value="3">3+</option>
-            <option value="4">4+</option><option value="5">5</option></select></label>
-          <label><input id="returns" type="checkbox">Repeat visits</label>
-        </div>
-        <p>Compare visits and see the camera settings you used at each place.</p>
-        <div id="profile-content">
-          <div class="settings-row">
-            <label>Most photographed<select id="place"></select></label>
-            <label>Visit<select id="visit"></select></label>
-            <button id="isolate">Show on map</button>
-            <button id="seasons">Compare visits</button>
-          </div>
-          <div id="stats"></div>
-          <div id="best"></div>
-        </div>
-      </details>
-      <div class="journey">
-        <button id="play" class="primary">Play</button>
-        <input type="range" id="seek" min="0" max="10000" value="0" aria-label="Journey timeline">
-        <output id="moment" for="seek"></output>
-        <label>Speed<select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option>
-          <option value="2">2×</option><option value="5">5×</option></select></label>
-      </div>
-      <div class="route-controls">
-        <label id="basemap-label" hidden>Map<select id="basemap" autocomplete="off"></select></label>
-        <button id="coverage" hidden>Fit region</button>
-        <label><input type="checkbox" id="recorded" checked><span class="solid"></span>GPX</label>
-        <label><input type="checkbox" id="estimated" checked><span class="dashed"></span>Estimated</label>
-        <label><input type="checkbox" id="uncertainty" checked>Uncertainty</label>
-        <label><input type="checkbox" id="stops" checked>Stops</label>
-        <label>Journey<select id="segment"></select></label>
-      </div>
-      <p id="map-status" role="status" hidden></p>
-      <p id="track-info"></p>
-      <div class="stage">
-        <section id="map-shell" aria-label="Photo locations">
-          <div id="map"></div>
-          <canvas id="paths" aria-hidden="true"></canvas>
-          <div id="estimate-ring" hidden></div>
-          <div id="pins"></div>
-          <div id="traveler" hidden></div>
-          <button id="fit">Fit map</button>
-          <p id="map-note" role="status" hidden></p>
-        </section>
-        <section id="detail" aria-label="Selected item">
-          <div class="frame">
-            <img id="preview" alt="" hidden>
-            <span id="placeholder"></span>
-          </div>
-          <div class="caption">
-            <h2 id="filename"></h2>
-            <p id="date"></p>
-            <dl id="facts"></dl>
-            <div id="review" hidden>
-              <p id="reason"></p>
-              <div id="map-links" hidden>
-                <a id="google-map" target="_blank" rel="noopener noreferrer" title="Open this pin, then switch to Satellite in Google Maps">Open in Google Maps</a>
-                <a id="apple-map" target="_blank" rel="noopener noreferrer" title="Open this pin on satellite imagery" hidden>Open in Apple Maps</a>
-              </div>
-              <label id="rating-box">Rating<select id="rating">
-                <option value="0">Unrated</option><option>1</option><option>2</option>
-                <option>3</option><option>4</option><option>5</option>
-              </select></label>
-              <div class="actions">
-                <button id="similar" hidden>Similar photos</button>
-                <button id="public" aria-pressed="false">Include on website map</button>
-                <button id="confirm" class="primary">Confirm location</button>
-                <button id="edit">Edit location</button>
-                <button id="undo">Undo location</button>
-              </div>
-              <section id="match" hidden>
-                <h2>Visual evidence</h2>
-                <p id="match-note"></p>
-                <button id="compare" aria-label="Compare matching photos">
-                  <img id="candidate" alt=""><img id="reference" alt="">
-                </button>
-                <p id="strength"></p>
-                <div class="actions">
-                  <button id="cycle">Next match</button>
-                  <button id="dismiss">Ignore match</button>
-                </div>
-              </section>
-              <form id="position" hidden>
-                <label>Latitude<input id="latitude" type="number" min="-90" max="90" step="any" required></label>
-                <label>Longitude<input id="longitude" type="number" min="-180" max="180" step="any" required></label>
-                <p id="map-hint" hidden>Click the map to fill coordinates.</p>
-                <div class="actions">
-                  <button class="primary" id="save">Use this pin for review</button>
-                  <button id="cancel" type="button">Cancel</button>
-                </div>
-              </form>
-            </div>
-          </div>
-        </section>
-      </div>
-      <section aria-label="Filmstrip">
-        <div class="strip-head">
-          <h2 id="count" aria-live="polite"></h2>
-          <div>
-            <button id="prev" aria-label="Previous item">←</button>
-            <button id="next" aria-label="Next item">→</button>
-          </div>
-        </div>
-        <div id="strip"></div>
-      </section>
-    </div>
-    <dialog id="revisit" aria-labelledby="revisit-title">
-      <h2 id="revisit-title">Same place, different time</h2>
-      <p>Choose two visits to see what changed.</p>
-      <div class="settings-row">
-        <label>First photo<select id="before"></select></label>
-        <label>Other visit<select id="after"></select></label>
-        <label>View<select id="layout"><option value="pair">Side by side</option>
-          <option value="slider">Before / after</option></select></label>
-      </div>
-      <div id="frames"><img id="left-photo" alt=""><img id="right-photo" alt=""><canvas id="overlap-mask" aria-hidden="true" hidden></canvas></div>
-      <input type="range" id="wipe" aria-label="Before and after split" min="0" max="100" value="50" hidden>
-      <label id="overlap-label" hidden><input id="overlap" type="checkbox" checked>Show overlap</label>
-      <p id="alignment" role="status"></p>
-      <p id="exposures"></p>
-      <form method="dialog"><button>Close</button></form>
-    </dialog>
-    <dialog id="comparison" aria-labelledby="compare-title">
-      <h2 id="compare-title">Matching details</h2>
-      <p>Check whether both photos show the same place.</p>
-      <div id="pair"></div>
-      <p id="metrics"></p>
-      <form method="dialog" class="actions">
-        <button type="button" id="points" aria-pressed="true">Hide points</button>
-        <button>Close</button>
-      </form>
-    </dialog>
+      <p id="hint"></p>
+      <button id="export" class="primary">Export to Downloads</button>
+    </section>
+    <section id="done" hidden>
+      <svg class="check" viewBox="0 0 48 48" aria-hidden="true">
+        <circle cx="24" cy="24" r="24" fill="var(--soft)"/>
+        <path d="m14 24 7 7 14-15" fill="none" stroke="currentColor" stroke-width="3"
+              stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <h1 id="outcome">Saved to Downloads</h1>
+      <p id="details"></p>
+      <button class="primary" id="reset">Drop another folder</button>
+    </section>
+    <p role="alert" id="message" hidden></p>
   </main>
+  <dialog aria-label="Photo preview" id="preview">
+    <img id="image" alt="">
+    <div class="caption">
+      <button id="previous" aria-label="Previous photo">‹</button>
+      <span id="name"></span>
+      <button id="next" aria-label="Next photo">›</button>
+      <button id="close">Close</button>
+    </div>
+  </dialog>
 </body>
 </html>

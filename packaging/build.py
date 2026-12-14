@@ -118,10 +118,7 @@ def build():
     for p in runtime.rglob("*"):
         if p.is_symlink() and (not p.exists() or not p.resolve().is_relative_to(runtime)):
             raise ValueError(f"Non-portable link: {p.name}")
-        if p.name.lower() in {"torch", "open_clip", "torchvision", "atlas.sqlite3"} or p.suffix in {
-            ".safetensors",
-            ".pmtiles",
-        }:
+        if p.name.lower() == "atlas.sqlite3":
             raise ValueError(f"Unexpected package content: {p.name}")
     from exiftool import install
     install(runtime / "exiftool")

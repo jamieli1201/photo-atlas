@@ -1,76 +1,58 @@
-# Photo Atlas · 8.3.0
+# Photo Atlas 9.0.0
 
-I use phone photos and GPS tracks to put my camera shots on a map.
+I use Photo Atlas to add approximate locations to copies of my camera photos before I share them.
 
 ## Install
 
-I get the installer from [Releases](https://github.com/jamieli1201/photo-atlas/releases/latest). It includes Python and ExifTool. I check the SHA-256 and only open trusted downloads.
+I download the installer for my computer from [Releases](https://github.com/jamieli1201/photo-atlas/releases). Both installers include Python and ExifTool. The source ZIP is for development.
 
-- **Apple Silicon** — I open the DMG, drag Photo Atlas into Applications and right-click → Open. If blocked, I look for Photo Atlas under System Settings → Privacy & Security → Open Anyway.
-- **Windows x64** — I open the installer. If SmartScreen says “Windows protected your PC,” More info reveals the filename and Run anyway. I stop if Windows reports malware.
+- **Apple Silicon Mac** — I open the DMG and drag Photo Atlas to Applications. For an unsigned build I trust, I right-click the app and choose **Open**. If macOS blocks it, I look under **System Settings → Privacy & Security → Open Anyway**.
+- **Windows x64** — I run the installer. If SmartScreen shows “Windows protected your PC” for an unsigned build I trust, **More info** shows the filename and **Run anyway**.
 
-## My workflow
+## How I use it
 
-I drop a folder of camera and phone photos, then click **Export a copy with locations**. **Choose folders** also lets me add Apple Photos on Mac or split trips.
+1. I put camera and phone photos in one folder. Subfolders are fine. At least one photo needs GPS.
+2. I drop the folder into Photo Atlas or click **Choose folder**. I can click a pin to see photos.
+3. I click **Export to Downloads**. Finder or Explorer opens the new folder, for example `Yosemite (with locations)`. Repeat exports get ` 2`, ` 3` and so on.
+4. I click **Drop another folder** or quit.
 
-Atlas compares stops to fix camera clocks. I can undo a fix. If unsure, it asks me to match two photos, confirm the clock or skip. Skipping leaves that camera’s guesses blank.
+## What gets copied
 
-**Check spots** starts with missing locations. Enter confirms, M moves and S skips.
+My originals stay untouched. Photo Atlas handles JPEG, HEIC, HEIF, HIF, Sony ARW, MOV and MP4. It copies other files and empty folders too. It skips links and reports unreadable items.
 
-Atlas estimates by elapsed time across midnight. Long gaps and detours can put pins far off course. Beyond either end it holds the nearest position for 90 minutes.
+Existing GPS stays as recorded. The app uses capture times and recorded time zones across all days. It estimates a straight line between known positions and uses the nearest endpoint outside that range. A wrong camera time or long gap can put a photo miles away.
 
-I keep the sibling “(with locations)” folder. Estimates include accuracy tags. Files without pins stay unchanged. Editing originals needs confirmation. I keep backups and free space for staging. Undo needs unchanged originals for copies. Atlas keeps one backup for edits in place.
+Photos without a usable time or a safe GPS write keep their original bytes. If nothing has GPS, I still get a copy. I need enough free space for the folder and temporary edits.
 
-After saving or 30 idle days my temporary review clears. I enable **Remember my trips across sessions** for search, AI and history.
+## Privacy
 
-I make my website folder first, check my home circle and preview rounded pins. Scenery can reveal places. Nothing uploads automatically.
-
-Online maps receive viewed areas. Map links send exact pins. I manage my satellite key under Settings → Maps.
+The app keeps no trip history. Photos stay local. OpenFreeMap receives requests for the area shown. Offline, pins appear on a grid. Copies contain exact GPS tags and retain personal metadata.
 
 ## SETUP from source
+
+I use Python 3.11 or newer. For source installs I install ExifTool separately. Without it, I can preview locations and copy unchanged files.
 
 Mac
 
 ```sh
+brew install exiftool
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[desktop]"
-brew install exiftool
-# Optional AI
-python -m pip install -e ".[ai]"
+photo-atlas app
 ```
 
 Windows PowerShell
 
 ```powershell
+winget install --id OliverBetz.ExifTool -e
+# Reopen PowerShell in this folder.
 py -3.12 -m venv .venv
 $env:Path = "$PWD\.venv\Scripts;" + $env:Path
 python -m pip install -e ".[desktop]"
-winget install --id OliverBetz.ExifTool -e
-# Optional NVIDIA AI. Use cpu instead of cu126 without CUDA.
-python -m pip install torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cu126
-python -m pip install -e ".[ai]"
-```
-
-## CLI
-
-```sh
 photo-atlas app
-photo-atlas app --self-test
-photo-atlas doctor
-photo-atlas demo --explorer --offline
-photo-atlas import "trip" --trip Valley --auto
-photo-atlas gpx hike.gpx --trip Valley --offset=-07:00
-photo-atlas analyze
-photo-atlas index
-photo-atlas serve --offline
-photo-atlas maps regions
-photo-atlas maps download michigan --check
-photo-atlas maps download michigan
-photo-atlas maps import park.pmtiles
-photo-atlas maps list
-photo-atlas xmp
-photo-atlas export exports/photo-atlas
 ```
 
-CLI data defaults to `~/.photo-atlas`. I use `--library PATH` to change it. I omit `--auto` for manual clock approval on new CLI trips. MapLibre GL JS 6.17.0 ships under BSD-3-Clause.
+I can also run `photo-atlas demo`, `photo-atlas app --self-test`, `photo-atlas export "path/to/folder"` or `photo-atlas --version`.
+
+Bundled assets include MapLibre GL JS 6.17.0 (BSD-3-Clause) and Public Sans (SIL OFL 1.1). License files sit beside them.

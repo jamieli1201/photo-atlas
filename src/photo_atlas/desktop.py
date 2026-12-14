@@ -10,29 +10,16 @@ from threading import Thread
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from . import server, runtime
+from . import server
 from .studio import Studio
 
 
 class Native:
     window = None
 
-    def pick(self, kind):
+    def pick(self):
         import webview
-
-        patterns = {
-            "gpx": "GPS tracks (*.gpx)",
-            "pack": "Offline maps (*.pmtiles)",
-            "config": "Privacy settings (*.toml)",
-        }
-        types = (patterns[kind],) if kind in patterns else ()
-        mode = webview.FileDialog.OPEN if types else webview.FileDialog.FOLDER
-        return (
-            self.window.create_file_dialog(
-                mode, allow_multiple=kind in ("folder", "gpx", "pack"), file_types=types
-            )
-            or ()
-        )
+        return self.window.create_file_dialog(webview.FileDialog.FOLDER, allow_multiple=False) or ()
 
     def reveal(self, folder):
         if sys.platform == "win32":
@@ -58,48 +45,8 @@ class Native:
         dropped, self.drops["paths"] = self.drops["paths"], []
         return [Path(p) for _, p in dropped if Path(p).is_absolute() and Path(p).is_dir()]
 
-    def menu(self):
-        from webview.menu import Menu, MenuAction
 
-        def action(title, key):
-            return MenuAction(
-                title,
-                lambda: self.window.run_js("document.getElementById(" + json.dumps(key) + ")?.click()"),
-            )
-
-        return [
-            Menu(
-                "Trip",
-                [
-                    action("Add photos", "new-trip"),
-                    action("Organize trips", "organize"),
-                    action("Analyze", "analyze"),
-                    action("Save", "save-open"),
-                    action("Settings", "settings-open"),
-                    MenuAction("Quit Photo Atlas", self.window.destroy),
-                ],
-            ),
-            Menu(
-                "View",
-                [
-                    action("Map", "show-map"),
-                    action("Grid", "show-grid"),
-                    action("Check pins", "queue-open"),
-                    action("How it works", "help"),
-                ],
-            ),
-        ]
-
-
-def initial_library(root=None, *, explicit=False):
-    """Keep previous libraries, even if the user hasn't chosen a folder in Settings."""
-    legacy = Path.home() / ".photo-atlas"
-    if explicit or (root and root != legacy.resolve()) or (legacy / "atlas.sqlite3").is_file():
-        return root or legacy
-    return Path.home() / "Pictures" / "Photo Atlas"
-
-
-def launch(root=None, *, offline=False, explicit=False, smoke=False):
+def launch(*, sample=None, smoke=False):
     for stream in ("stdout", "stderr"):
         if getattr(sys, stream) is None:
             setattr(sys, stream, open(os.devnull, "w", encoding="utf8"))
@@ -113,25 +60,17 @@ def launch(root=None, *, offline=False, explicit=False, smoke=False):
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JamieLi.PhotoAtlas")
     if sys.platform == "darwin":
         os.environ["PATH"] = os.environ.get("PATH", "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin"
-        # The interpreter is the main bundle for a source install.
-        from Foundation import NSBundle
-
-        info = NSBundle.mainBundle().infoDictionary()
-        if info is not None and not info.get("NSPhotosLibraryUsageDescription"):
-            info["NSPhotosLibraryUsageDescription"] = (
-                "Read selected originals to help locate your trip photos."
-            )
     native = Native()
-    base = Path.home() / ".photo-atlas"
-    root = initial_library(root, explicit=explicit)
-    studio = Studio(root, native, None if explicit else base / "desktop.json", offline, explicit,
-                    support=None if explicit else runtime.support())
-    httpd, url = server.make_server(studio.root, studio=studio)
+    studio = Studio(native, online=not smoke)
+    if sample:
+        native.pick = lambda: [sample]
+        studio.start("pick")
+    httpd, url = server.make_server(studio)
     worker = Thread(target=httpd.serve_forever, daemon=True)
     worker.start()
     try:
         native.window = webview.create_window(
-            "Photo Atlas", url, width=1420, height=910, min_size=(800, 600), text_select=True
+            "Photo Atlas", url, width=720, height=520, min_size=(360, 380), resizable=True
         )
         native.enable_drop()
         icon = "atlas.ico" if sys.platform == "win32" else "atlas.png"
@@ -143,10 +82,7 @@ def launch(root=None, *, offline=False, explicit=False, smoke=False):
             try:
                 for _ in range(100):
                     # run_js avoids eval, which the local content policy disallows.
-                    state = native.window.run_js(
-                        "document.body?.classList.contains('studio') && "
-                        "!document.getElementById('empty').hidden ? 'atlas-ready' : 'waiting'"
-                    )
+                    state = native.window.run_js("document.body?.dataset.ready || 'waiting'")
                     if state == "atlas-ready":
                         ready.append(True)
                         return
@@ -154,97 +90,81 @@ def launch(root=None, *, offline=False, explicit=False, smoke=False):
             finally:
                 native.window.destroy()
 
-        webview.start(
-            func=check_window if smoke else None,
-            menu=native.menu(),
-            icon=str(server.ASSETS / icon),
-            private_mode=True,
-        )
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as storage:
+            webview.start(func=check_window if smoke else None, icon=str(server.ASSETS / icon),
+                          private_mode=True, storage_path=storage)
         if smoke and not ready:
             raise RuntimeError("The offline desktop did not open.")
     finally:
         httpd.shutdown()
         worker.join()
         httpd.server_close()
-        studio.close()
+        if studio.worker:
+            studio.worker.join()
+        if hasattr(native, "drops"):
+            native.drops["paths"].clear()
+            native.drops["num_listeners"] -= 1
 
 
 def self_test():
-    """Use the real loopback desktop API. Replace only OS pickers and presentation."""
+    """Exercise the real HTTP, drop, placement and export paths outside Downloads."""
     import time
+    from . import demo, metadata
 
-    from PIL import Image
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        source = root / "Trip"
+        demo.generate(source)
+        originals = {p.name: p.read_bytes() for p in source.iterdir()}
+        opened = []
 
-    from .studio import TERMINAL
+        class Host:
+            def dropped(self):
+                return [source]
 
-    with tempfile.TemporaryDirectory() as folder:
-        base = Path(folder)
+            def reveal(self, path):
+                opened.append(path)
 
-        class Headless:
-            def pick(self, kind):
-                if kind == "destination":
-                    return [base]
-                return []
+        app = Studio(Host(), root / "Downloads", online=False)
+        httpd, url = server.make_server(app)
+        worker = Thread(target=httpd.serve_forever, daemon=True)
+        worker.start()
 
-            def reveal(self, output):
-                if not (output / "index.html").exists():
-                    raise RuntimeError("Missing public gallery.")
+        def call(route, post=False):
+            request = Request(url + route, data=b"" if post else None,
+                              headers={"Origin": "http://" + urlsplit(url).netloc})
+            with urlopen(request, timeout=10) as response:
+                return response.read()
 
-        studio = Studio(base / "private", Headless(), offline=True, explicit=True)
-        httpd, url = server.make_server(studio.root, studio=studio)
-        thread = Thread(target=httpd.serve_forever, daemon=True)
-        thread.start()
-
-        def call(endpoint, data=None):
-            request = Request(
-                url + endpoint,
-                data=None if data is None else json.dumps(data).encode(),
-                headers={"Content-Type": "application/json", "Origin": "http://" + urlsplit(url).netloc},
-            )
-            with urlopen(request, timeout=60) as response:
-                return json.load(response)
-
-        def run(action, **args):
-            call("desktop", dict(action=action, **args))
-            start = time.monotonic()
-            while time.monotonic() - start < 120:
-                state = call("desktop", {"action": "status"})
-                if state["status"] in TERMINAL:
-                    if state["status"] != "finished":
-                        raise RuntimeError(state["phase"])
-                    return state["result"]
-                time.sleep(0.05)
-            raise TimeoutError(action)
+        def step(action, screen):
+            call(action, True)
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline:
+                state = json.loads(call("status"))
+                if state["screen"] == screen:
+                    return state
+                if state["screen"] not in ("reading", "saving"):
+                    break
+                time.sleep(.03)
+            raise RuntimeError("Self-test failed at " + action)
 
         try:
-            for name in ("", "viewer.js", "style.css"):
-                with urlopen(url + name, timeout=15) as res:
-                    if not res.read():
-                        raise RuntimeError("Empty desktop resource.")
-            run("demo")
-            result = run("analyze")
-            data = call("catalog")
-            if len(data["items"]) != 34 or not data["packs"] or "+10806s" not in result:
-                raise RuntimeError("Demo import or clock analysis failed.")
-            if not any(g.get("automatic") and g["approved"] == 10806 for g in data["groups"]):
-                raise RuntimeError("Sample camera time was not corrected.")
-            item = next(i for i in data["items"] if i["confidence"] == "Verified")
-            call("review", dict(action="publish", id=item["id"], revision=data["revision"]))
-            preview = run("preview", routes=False)
-            (dest,) = call("desktop", dict(action="pick", kind="destination"))
-            run("export", token=preview["token"], key=dest["key"])
-            site = base / "photo-atlas"
-            with Image.open(next((site / "photos").glob("*.jpg"))) as image:
-                if 34853 in image.getexif() or len(preview["photos"]) != 1 or list(site.rglob("*.pmtiles")):
-                    raise RuntimeError("Unexpected public output.")
-            from . import metadata, writer
-            if metadata.exiftool():
-                photo = base / "roundtrip.jpg"
-                Image.new("RGB", (32, 32)).save(photo)
-                writer.write(photo, dict(position=[37.7, -119.55], time="2026-06-18T09:00:00", radius=50))
-            print("PASS · 34 demo items · +03:00:06 detected · 1 public JPEG · no GPS or map packs")
+            if b"Drop a folder of photos here" not in call("") or not call("app.js"):
+                raise RuntimeError("Missing app assets")
+            if len(step("drop", "ready")["pins"]) != 3:
+                raise RuntimeError("Placement failed")
+            output = root / "Downloads" / "Trip (with locations)"
+            if step("export", "done")["missing"] or opened != [output]:
+                raise RuntimeError("Export failed")
+            gps = metadata.normalize(metadata.python_tags(output / "middle.jpg"))
+            if abs(gps["lat"] - 37.74) > .000001 or abs(gps["lon"] + 119.63) > .000001:
+                raise RuntimeError("Incorrect GPS data")
+            if originals != {p.name: p.read_bytes() for p in source.iterdir()}:
+                raise RuntimeError("Originals changed")
+            if (output / "notes.txt").read_bytes() != originals["notes.txt"]:
+                raise RuntimeError("Missing folder contents")
+            print("Photo Atlas self-test passed.")
         finally:
             httpd.shutdown()
-            thread.join()
+            worker.join()
             httpd.server_close()
-            studio.close()

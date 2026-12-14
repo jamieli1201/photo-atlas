@@ -1,291 +1,234 @@
-"""Plan from reviewed IDs only. Stage and verify the entire batch before committing."""
-
-from contextlib import closing, ExitStack
-import hashlib
-import json
+"""One transient folder inventory and one continuous timeline."""
+from bisect import bisect_left
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from itertools import count
 import os
 from pathlib import Path
 import shutil
 import stat
-import tempfile
-from uuid import uuid4
 
-from . import library, metadata, writer
-from .jobs import progress
+from . import metadata, writer
 
 
-def digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+@dataclass
+class Photo:
+    path: Path
+    taken: datetime | None
+    position: tuple[float, float] | None
+    original: bool
+    stamp: tuple | None = None
+    orientation: float | None = None
 
 
-def regular(path):
-    if (path.resolve() != path or path.is_symlink() or not path.is_file()
-            or getattr(path, "is_junction", lambda: False)()):
-        raise ValueError(f"Cannot safely open {path.name}. Check for links or missing files.")
-    return path.stat()
+@dataclass
+class Folder:
+    root: Path
+    directories: list[Path]
+    files: list[Path]
+    photos: list[Photo]
+    skipped: int = 0
 
 
-def checked(path, expected):
-    regular(path)
-    if digest(path) != expected:
-        raise ValueError(f"{path.name} has changed. No further files were replaced.")
+def _nearest(times, t):
+    i = bisect_left(times, t)
+    if i == len(times) or (i and t - times[i - 1] <= times[i] - t):
+        return i - 1
+    return i
 
 
-def record(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
-        tmp = Path(temp) / "log"
-        with tmp.open("x", encoding="utf8") as out:
-            tmp.chmod(0o600)
-            json.dump(data, out, ensure_ascii=False, allow_nan=False, indent=2)
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(tmp, path)
-
-
-def roots(folders):
-    unique = list(dict.fromkeys(Path(p) for p in folders))
-    result = [p for p in unique if not any(q in p.parents for q in unique)]
-    for p in result:
-        if (not p.is_absolute() or not p.name or p.resolve() != p
-                or any(q.suffix.lower() == ".photoslibrary" for q in (p, *p.parents))):
-            raise ValueError("Choose a regular trip folder outside Apple Photos.")
-    return result
-
-
-def plan(root, sources, *, clock=True, estimates=False):
-    state = library.review(root)
-    with closing(library.connect(root)) as db:
-        records = {r["id"]: r for r in db.execute("SELECT id,path,lat,lon FROM media")}
-    entries = []
-    for item in state["items"]:
-        row = records[item["id"]]
-        # Only files from the last native selection. Apple Photos and previous
-        # trips can provide evidence, never additional write targets.
-        original = sources["files"].get(row["path"])
-        if not original or item["lat"] is None:
-            continue
-        level = item["confidence"]
-        if level not in ("Verified", "High") and not estimates:
-            continue
-        pos = [item["lat"], item["lon"]]
-        if pos == [row["lat"], row["lon"]]:
-            pos = None
-        time = item["taken"] if clock and item["taken"] != item["recorded"] else None
-        if pos or time:
-            entries.append(dict(path=original["path"], sha=original["sha"], position=pos,
-                                radius=None if level == "Verified" else item["radius"] or 1,
-                                time=time, zone=item["offset"], level=level))
-    return dict(entries=entries, folders=sources["folders"], revision=state["revision"])
-
-
-def sibling(folder):
-    return folder.with_name(folder.name + " (with locations)")
-
-
-def copy_tree(src, dst):
-    # Never follow a link into another shoot, cloud archive or application folder.
-    for p in src.iterdir():
-        progress()
-        target = dst / p.name
-        if p.is_symlink() or p.resolve() != p or getattr(p, "is_junction", lambda: False)():
-            raise ValueError(f"Cannot copy a linked item: {p.name}.")
-        if p.is_dir():
-            target.mkdir()
-            copy_tree(p, target)
-        else:
-            regular(p)
-            shutil.copy2(p, target)
-            checked(target, digest(p))
-
-
-def log_path(store):
-    return store / "last-save.json"
-
-
-def last(store):
-    path = log_path(store)
-    if path.is_file():
-        return json.loads(path.read_text("utf8"))
-
-
-def discard_backup(store, info):
-    if info and info.get("batch"):
-        batch = info["batch"]
-        if len(batch) == 32 and all(c in "0123456789abcdef" for c in batch):
-            path = store / batch
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path)
-
-
-def verify_batch(rows, field):
-    for row in rows:
-        checked(Path(row["target"]), row[field])
-
-
-def restore(rows, *, interruptible=True, recover_missing=False):
-    """Validate every target first. Also safe to retry after a partial restore."""
-    with ExitStack() as stack:
-        ready = []
-        for i, row in enumerate(rows):
-            if interruptible:
-                progress("Checking saved files", i, len(rows))
-            path = Path(row["target"])
-            if (recover_missing and not path.exists() and not path.is_symlink()
-                    and path.parent.resolve() == path.parent and path.parent.is_dir()):
-                current = None
-            else:
-                regular(path)
-                current = digest(path)
-            if current == row["sha"]:
-                continue
-            if current is not None and current != row["saved"]:
-                raise ValueError(f"{path.name} has changed since saving. Undo stopped to protect your edits.")
-            source = Path(row["backup"])
-            checked(source, row["sha"])
-            temp = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=path.parent)))
-            staged = temp / path.name
-            shutil.copy2(source, staged)
-            checked(staged, row["sha"])
-            ready.append((path, staged, current))
-        if interruptible:
-            progress("Restoring original tags", len(rows), len(rows))
-        for path, staged, current in ready:
-            if current is None:
-                # Exclusive creation, so recovery never replaces a later edit.
-                if os.name == "nt":
-                    staged.rename(path)  # Windows refuses an existing target.
-                else:
-                    os.link(staged, path)
-            else:
-                checked(path, current)
-                os.replace(staged, path)
-        verify_batch(rows, "sha")
-
-
-def undo(store):
-    info = last(store)
-    if not info or info.get("undone"):
-        raise ValueError("There is no save to undo.")
-    restore(info["files"], recover_missing=not info["copy"])
-    info["undone"] = True
-    record(log_path(store), info)
-    discard_backup(store, info)
-    return info
-
-
-def save(plan, store, *, copy):
-    folders = roots(plan["folders"])
-    if not folders or (not copy and not plan["entries"]):
-        raise ValueError("No files need changes with these settings.")
-    for p in folders:
-        if not p.is_dir() or store.is_relative_to(p) or p.is_relative_to(store):
-            raise ValueError("Reconnect the original trip folder and try again.")
-        if copy and (sibling(p).exists() or sibling(p).is_symlink()):
-            raise ValueError(f"{sibling(p).name} already exists. Rename it first. Nothing was replaced.")
-    previous = last(store)
-    batch = uuid4().hex
-    pending = store / "pending.json"
-    if pending.exists():
-        raise ValueError("Recover the interrupted save before continuing.")
-    backup = store / batch
-    rows = []
-    staged = []
-    completed = []
-    moved = []
-    info = dict(copy=copy, batch=batch, files=rows, folders=[str(sibling(p) if copy else p) for p in folders])
-    with ExitStack() as stack:
-        def stage(parent):
-            return Path(stack.enter_context(tempfile.TemporaryDirectory(dir=parent, prefix=".atlas-")))
-
-        try:
-            destinations = {}
-            if copy:
-                progress("Copying the full folder")
-                for folder in folders:
-                    dest = stage(folder.parent) / sibling(folder).name
-                    dest.mkdir()
-                    copy_tree(folder, dest)
-                    destinations[folder] = dest
-            else:
-                backup.mkdir(parents=True, mode=0o700)
-            for index, item in enumerate(plan["entries"]):
-                path = Path(item["path"])
-                progress("Verifying " + path.name, index, len(plan["entries"]))
-                parent = next((p for p in folders if p in path.parents), None)
-                if not parent or path.suffix.lower() not in metadata.SUPPORTED:
-                    raise ValueError("Choose the trip folder again.")
-                checked(path, item["sha"])
-                if not copy and (path.stat().st_nlink != 1 or not path.stat().st_mode & stat.S_IWUSR):
-                    raise ValueError(f"{path.name} is linked or read-only. Save a copy instead.")
-                if copy:
-                    temp = destinations[parent] / path.relative_to(parent)
-                    target = sibling(parent) / path.relative_to(parent)
-                    source = path
-                    checked(temp, item["sha"])
-                    temp.chmod(temp.stat().st_mode | stat.S_IWUSR)
-                else:
-                    source = backup / str(index)
-                    shutil.copy2(path, source)
-                    checked(source, item["sha"])
-                    target = path
-                    temp = stage(path.parent) / path.name
-                    shutil.copy2(source, temp)
-                fields = writer.write(temp, item)
-                with temp.open("rb+") as stream:
-                    os.fsync(stream.fileno())
-                shutil.copystat(path, temp)
-                rows.append(dict(target=str(target), backup=str(source), sha=item["sha"],
-                                 saved=digest(temp), fields=fields, level=item["level"]))
-                staged.append((temp, path))
-            progress("Finishing save", len(rows), len(rows))
-            # No cancellation point inside the commit. The journal precedes
-            # the first swap, so startup can offer undo after a process crash.
-            if rows:
-                record(pending, info)
-            if copy:
-                for folder, temp in destinations.items():
-                    target = sibling(folder)
-                    if target.exists() or target.is_symlink():
-                        raise ValueError(f"{target.name} already exists.")
-                    temp.rename(target)
-                    moved.append((target, temp))
-            else:
-                for (temp, path), row in zip(staged, rows):
-                    checked(path, row["sha"])
-                    os.replace(temp, path)
-                    completed.append(row)
-            # A successful rename alone is not a receipt. Reopen every final
-            # destination while all rollback material is still available.
-            verify_batch(rows, "saved")
-            if rows:
-                os.replace(pending, log_path(store))
-        except BaseException:
-            if completed:
-                restore(completed, interruptible=False, recover_missing=True)
-            for target, temp in reversed(moved):
-                target.rename(temp)
-            pending.unlink(missing_ok=True)
-            discard_backup(store, info)
-            raise
-    if rows:
-        discard_backup(store, previous)
-    return info
-
-
-def interrupted(store):
-    """Promote a committed subset to an undoable save after a crash."""
-    pending = store / "pending.json"
-    if not pending.is_file():
+def place(photos):
+    """Interpolate only between original GPS readings, regardless of device."""
+    originals = [p for p in photos if p.original]
+    if not originals:
         return
-    info = json.loads(pending.read_text("utf8"))
-    if info["copy"]:
-        info["files"] = [row for row in info["files"] if Path(row["target"]).exists()]
-    if info["files"]:
-        info["interrupted"] = True
-        previous = last(store)
-        record(log_path(store), info)
-        if previous and previous["batch"] != info["batch"]:
-            discard_backup(store, previous)
-    pending.unlink()
+    dated = [p for p in photos if p.taken]
+    # Times without an offset are local to the trip. Use the closest explicit
+    # zone by wall time, so offset-less cameras can share a phone's timeline.
+    zones = {p.taken.replace(tzinfo=None): p.taken.utcoffset() for p in dated if p.taken.tzinfo}
+    local = sorted(zones)
+
+    def instant(p):
+        wall = p.taken.replace(tzinfo=None)
+        zone = p.taken.utcoffset()
+        if zone is None:
+            zone = zones[local[_nearest(local, wall)]] if local else timedelta()
+        return (wall - datetime(1970, 1, 1) - zone).total_seconds()
+
+    known = {}
+    for p in dated:
+        if p.original:
+            known.setdefault(instant(p), p.position)
+    times = sorted(known)
+    for p in dated:
+        if p.original:
+            continue
+        if not times:
+            p.position = originals[0].position
+            continue
+        t = instant(p)
+        i = bisect_left(times, t)
+        if i == 0 or i == len(times) or times[i] == t:
+            p.position = known[times[min(i, len(times) - 1)]]
+            continue
+        start, end = times[i - 1], times[i]
+        fraction = (t - start) / (end - start)
+        lat, lon = known[start]
+        lat2, lon2 = known[end]
+        delta = (lon2 - lon + 180) % 360 - 180
+        p.position = (lat + (lat2 - lat) * fraction, (lon + delta * fraction + 180) % 360 - 180)
+
+
+def _stamp(path):
+    info = path.stat(follow_symlinks=False)
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _safe(path):
+    info = path.stat(follow_symlinks=False)
+    if stat.S_ISLNK(info.st_mode):
+        return False
+    # Windows junctions can point outside the selected folder.
+    return os.name != "nt" or getattr(info, "st_reparse_tag", 0) != stat.IO_REPARSE_TAG_MOUNT_POINT
+
+
+def _photo(path, row, stamp):
+    try:
+        tags = row if row else metadata.python_tags(path)
+        fields = metadata.normalize(tags)
+        time = None
+        if fields["taken"]:
+            time = datetime.fromisoformat(fields["taken"])
+            offset = fields["offset"]
+            if (path.suffix.lower() in metadata.VIDEO
+                    and not tags.get("CreationDate") and not tags.get("DateTimeOriginal")):
+                offset = offset or "+00:00"
+            if offset:
+                try:
+                    time = datetime.fromisoformat(fields["taken"] + offset.strip())
+                except ValueError:
+                    pass
+        pos = None if fields["lat"] is None else (fields["lat"], fields["lon"])
+        return Photo(path, time, pos, pos is not None, stamp, fields["orientation"])
+    except Exception:  # A single broken media header must not block the folder.
+        return Photo(path, None, None, False)
+
+
+def scan(root, progress=lambda n: None):
+    root = Path(root).resolve(strict=True)
+    if not root.is_dir():
+        raise NotADirectoryError(root)
+    folder = Folder(root, [], [], [])
+
+    def skip(_):
+        folder.skipped += 1
+
+    for parent, dirs, names in os.walk(root, onerror=skip):
+        base = Path(parent)
+        folder.directories.append(base)
+        for name in list(dirs):
+            try:
+                if _safe(base / name):
+                    continue
+            except OSError:
+                pass
+            dirs.remove(name)
+            folder.skipped += 1
+        dirs.sort()
+        for name in sorted(names):
+            path = base / name
+            try:
+                if _safe(path) and path.is_file():
+                    folder.files.append(path)
+                    continue
+            except OSError:
+                pass
+            folder.skipped += 1
+    paths = [p for p in folder.files if p.suffix.lower() in metadata.SUPPORTED]
+    for i in range(0, len(paths), 100):
+        batch = paths[i:i + 100]
+        stamps = {}
+        for p in batch:
+            try:
+                stamps[p] = _stamp(p)
+            except OSError:
+                pass
+        rows = metadata.external_tags(list(stamps))
+        folder.photos.extend(_photo(p, rows.get(p), stamps.get(p)) for p in batch)
+        progress(len(folder.photos) / len(paths))
+    place(folder.photos)
+    return folder
+
+
+def _destination(root, downloads):
+    downloads = (downloads or Path.home() / "Downloads").resolve()
+    if downloads.is_relative_to(root):
+        raise ValueError("Choose a folder inside Downloads or another photo folder.")
+    downloads.mkdir(parents=True, exist_ok=True)
+    for n in count(1):
+        name = root.name + " (with locations)" + (f" {n}" if n > 1 else "")
+        path = downloads / name
+        try:
+            path.mkdir()
+        except FileExistsError:
+            continue
+        return path
+
+
+@dataclass
+class Result:
+    path: Path
+    missing: int = 0
+    skipped: int = 0
+
+
+def export(folder, downloads=None, progress=lambda n: None):
+    """Create a new tree. A failed GPS edit leaves its byte-for-byte copy."""
+    out = _destination(folder.root, downloads)
+    result = Result(out, skipped=folder.skipped)
+    photos = {p.path: p for p in folder.photos}
+    for source in folder.directories[1:]:
+        try:
+            (out / source.relative_to(folder.root)).mkdir()
+        except OSError:
+            result.skipped += 1
+    edits = {}
+    for i, source in enumerate(folder.files, 1):
+        dest = out / source.relative_to(folder.root)
+        photo = photos.get(source)
+        try:
+            if (not _safe(source) or not source.is_file() or source.resolve() != source
+                    or dest.parent.resolve() != dest.parent):
+                raise OSError
+            # Reserve exclusively, including on case-insensitive target disks.
+            with dest.open("xb"):
+                pass
+            try:
+                shutil.copyfile(source, dest)
+            except OSError:
+                dest.unlink(missing_ok=True)
+                raise
+        except OSError:
+            result.skipped += 1
+        else:
+            try:
+                shutil.copystat(source, dest)
+            except OSError:
+                pass
+            if photo and not photo.original:
+                result.missing += 1
+                try:
+                    if (photo.position and photo.stamp == _stamp(source)
+                            and not {"\n", "\r"}.intersection(str(dest))):
+                        edits[dest] = photo.position
+                except OSError:
+                    pass
+        if edits and (len(edits) >= 24 or i == len(folder.files) or source.suffix.lower() in metadata.VIDEO):
+            try:
+                result.missing -= len(writer.add_locations(out, edits))
+            except Exception:
+                # Unsupported or damaged files already have intact copies.
+                pass
+            edits.clear()
+        progress(i / len(folder.files))
+    return result

@@ -6,6 +6,7 @@ import mmap
 import re
 import shutil
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -26,36 +27,20 @@ else:
     register_heif_opener()
 
 VIDEO = {".mp4", ".mov"}
-SUPPORTED = VIDEO | {".jpg", ".jpeg", ".arw", ".heic", ".heif"}
-TAGS = ("Make", "Model", "LensModel", "FocalLength", "ExposureTime", "FNumber",
-        "ISO", "DateTimeOriginal", "OffsetTimeOriginal", "CreateDate", "GPSLatitude",
-        "GPSLongitude", "GPSLatitudeRef", "GPSLongitudeRef", "Duration",
-        "Orientation", "CreationDate", "Rating")
-NAMES = {"ISOSpeedRatings": "ISO", "PhotographicSensitivity": "ISO",
-         "DateTimeDigitized": "CreateDate"}
+SUPPORTED = VIDEO | {".jpg", ".jpeg", ".arw", ".heic", ".heif", ".hif"}
+TAGS = ("DateTimeOriginal", "SubSecTimeOriginal", "OffsetTimeOriginal", "OffsetTime",
+        "OffsetTimeDigitized", "CreateDate", "CreationDate", "Orientation",
+        "GPSLatitude", "GPSLongitude", "GPSLatitudeRef", "GPSLongitudeRef")
+NAMES = {"DateTimeDigitized": "CreateDate"}
+BUNDLED = False
 IMAGE_ERRORS = (OSError, ValueError, TypeError, SyntaxError, KeyError, Image.DecompressionBombError)
 
 
-def python_reader() -> str:
-    parts = ["Pillow"]
-    if exifread:
-        parts.insert(0, "ExifRead")
-    if register_heif_opener:
-        parts.append("pillow-heif")
-    return " + ".join(parts)
-
-
 def exiftool():
-    from . import runtime
-    import sys
-    if runtime.app_dir:
+    if BUNDLED:
         path = Path(sys.prefix) / "exiftool" / ("exiftool.exe" if sys.platform == "win32" else "exiftool")
         return str(path) if path.is_file() else None
     return shutil.which("exiftool")
-
-
-def preferred_reader() -> str:
-    return "ExifTool" if exiftool() else python_reader()
 
 
 def external_tags(paths: list[Path]) -> dict:
@@ -67,7 +52,7 @@ def external_tags(paths: list[Path]) -> dict:
     args.extend("-" + tag for tag in TAGS)
     # UTF-8 argument files work with non-ASCII filenames on Windows. A name
     # containing a line break must use the Python fallback, never a second arg.
-    names = [str(path.resolve()) for path in paths if not {"\n", "\r"}.intersection(str(path))]
+    names = [str(path) for path in map(Path.absolute, paths) if not {"\n", "\r"}.intersection(str(path))]
     if not names:
         return {}
     try:
@@ -77,7 +62,7 @@ def external_tags(paths: list[Path]) -> dict:
         rows = json.loads(proc.stdout)
         return {Path(row["SourceFile"]).resolve(): row for row in rows
                 if "SourceFile" in row and not row.get("Error")}
-    except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.TimeoutExpired):
         return {}
 
 
@@ -96,7 +81,8 @@ def gps_degrees(values, ref):
     if ref not in ("N", "S", "E", "W") or not isinstance(values, (tuple, list)) or len(values) != 3:
         return None
     parts = [number(x) for x in values]
-    if None in parts or not (0 <= parts[1] < 60 and 0 <= parts[2] < 60):
+    # A rational rounded at a minute boundary can be exactly 60 seconds.
+    if None in parts or not (0 <= parts[1] < 60 and 0 <= parts[2] <= 60):
         return None
     degrees = parts[0] + parts[1] / 60 + parts[2] / 3600
     return -degrees if ref in ("S", "W") else degrees
@@ -131,7 +117,7 @@ def python_tags(path: Path) -> dict:
             exif = image.getexif()
             fields = {**exif, **exif.get_ifd(ExifTags.IFD.Exif)}
             for key, value in fields.items():
-                tag = "Rating" if key == 18246 else ExifTags.TAGS.get(key)
+                tag = ExifTags.TAGS.get(key)
                 name = NAMES.get(tag, tag)
                 if name in TAGS and not name.startswith("GPS"):
                     result[name] = value
@@ -156,7 +142,12 @@ def capture(tags: dict) -> tuple[str | None, str | None]:
         except ValueError:
             continue
         zone = re.search(r"(Z|[+-]\d\d:?\d\d)$", raw)
-        offset = zone.group() if zone else tags.get("OffsetTimeOriginal")
+        if field == "DateTimeOriginal":
+            fraction = str(tags.get("SubSecTimeOriginal", ""))
+            if fraction.isdigit() and fraction.isascii():
+                stamp = stamp.replace(microsecond=int(fraction[:6].ljust(6, "0")))
+        offset = zone.group() if zone else (tags.get("OffsetTimeOriginal") or
+                                            tags.get("OffsetTimeDigitized") or tags.get("OffsetTime"))
         return stamp.isoformat(), str(offset) if offset else None
     return None, None
 
@@ -173,11 +164,7 @@ def normalize(tags: dict) -> dict:
     taken, offset = capture(tags)
     return {
         "taken": taken, "offset": offset, "lat": lat, "lon": lon,
-        "camera": str(tags.get("Model") or tags.get("Make") or "").strip("\x00 "),
-        "lens": str(tags.get("LensModel") or "").strip("\x00 "),
-        "focal": number(tags.get("FocalLength")), "aperture": number(tags.get("FNumber")),
-        "shutter": number(tags.get("ExposureTime")), "iso": number(tags.get("ISO")),
-        "duration": number(tags.get("Duration")),
+        "orientation": number(tags.get("Orientation")),
     }
 
 
@@ -205,12 +192,12 @@ def raw_preview(path: Path, orientation) -> Image.Image | None:
     return best
 
 
-def thumbnail(path: Path, tags: dict) -> bytes | None:
+def thumbnail(path: Path, orientation=None) -> bytes | None:
     if path.suffix.lower() in VIDEO:
         return None
     try:
         if path.suffix.lower() == ".arw":
-            image = raw_preview(path, number(tags.get("Orientation")))
+            image = raw_preview(path, orientation)
             if image is None:
                 return None
         else:

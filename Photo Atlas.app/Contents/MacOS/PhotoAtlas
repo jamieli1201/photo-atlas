@@ -1,15 +1,8 @@
 #!/bin/sh
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-if [ ! -f "$ROOT/Photo Atlas.pyw" ]; then
-    /usr/bin/osascript -e 'display alert "Keep Photo Atlas inside the extracted project folder. Move the whole folder to Applications and reopen it."'
-    exit 1
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+if [ -x "$ROOT/.venv/bin/python" ]; then
+    exec "$ROOT/.venv/bin/python" -B -m photo_atlas
 fi
-for v in 3.12 3.13 3.14 3.11 3.15; do
-    for py in "/Library/Frameworks/Python.framework/Versions/$v/bin/python$v" "/opt/homebrew/bin/python$v"; do
-        if [ -x "$py" ] && "$py" -c 'import tkinter' 2>/dev/null; then
-            exec "$py" "$ROOT/Photo Atlas.pyw"
-        fi
-    done
-done
-/usr/bin/osascript -e 'display alert "Photo Atlas needs Python" message "Install Python 3.12 for macOS from python.org, then reopen Photo Atlas."'
+/usr/bin/osascript -e 'display alert "This is a source checkout" message "Use the Photo Atlas disk image from Releases or follow the source setup in README.md."'
 exit 1

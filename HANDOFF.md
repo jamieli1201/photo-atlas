@@ -1,62 +1,59 @@
+# Photo Atlas 9.0.0
+
 ## 1. Release
 
-Photo Atlas 8.3.0 completes the desktop flow, protects against an unknown camera clock and replaces the compass artwork. The version and release workflows stay unchanged.
+One 720 × 520 window. Drop a folder, see the map, export a copy to Downloads. The old library, review, clock, AI, publishing, settings and update flows are gone. No migration runs.
 
-## 2. File tree
+## 2. Files
 
-- `src/photo_atlas/` contains the CLI, desktop host, recovery, saving and publishing. `static/` serves the local viewer. `public/` holds the website templates.
-- `art/` contains the 1024-unit master and simplified SVG sources plus two PNG previews. `static/` holds the master PNG, Windows icon, favicon and single-color mark. The Mac icon is in `Photo Atlas.app/Contents/Resources/`.
-- `tests/` includes the synthetic Yosemite generator, accuracy, file safety, UI and asset checks. `packaging/` and `.github/workflows/` build and test releases.
+- `src/photo_atlas/` contains the native window, loopback server, in-memory job, metadata readers, placement, writer, CLI, sample and bundle entry point.
+- `src/photo_atlas/static/` holds the UI, icons, font and MapLibre files.
+- `Photo Atlas.app/`, `Photo Atlas.pyw`, `art/` and `packaging/` contain source launchers, artwork and installer inputs.
+- `tests/`, `.github/workflows/`, `pyproject.toml`, `README.md`, `LICENSE` and `.gitignore` complete the repo.
 
-## 3. Test and demo
+## 3. Verify
 
-Use Python 3.12 in a fresh environment and ExifTool from README or `python packaging/exiftool.py`. Run from the repo root.
+Use README SETUP through environment activation. In that environment run
 
 ```sh
-python -m pip install -e ".[test,desktop]"
-python -m pip install "numpy>=1.26,<3" "opencv-python-headless>=4.10,<5"
+exiftool -ver
+python -m pip install -e ".[desktop,test]"
 python -m playwright install chromium
-python -m pytest -q -rfE
+python -m pytest -q
 photo-atlas app --self-test
-photo-atlas doctor
-photo-atlas demo --explorer --offline --no-serve
-python tests/fixtures/natural_trip.py OUT 2026
-photo-atlas app
+photo-atlas demo
 ```
 
-Expect 179 tests with prerequisites. Self-test should report 34 items, +03:00:06 and a website JPEG without GPS. Drop OUT. Expect 101 photos placed including 19 phone photos, a three-hour correction and four unplaced. Click **Export a copy with locations**. Only 82 Sony files in the sibling folder should change. Try Undo last save.
+Expect 21 passing tests and “Photo Atlas self-test passed.” The sample shows three pins and one new position at 37.74, −119.63. Click Export once. Check the three JPEGs and notes in Downloads. Repeat for a numbered folder.
+
+For a real trip, drop the parent folder containing both devices. Compare GPS on a couple of copies with the preview. If something fails, report the OS, formats, counts and exact screen message. Keep personal photos and coordinates out of bug reports.
 
 ## 4. Dependencies
 
-No new runtime dependencies. Pillow 12.2–13.x, pillow-heif 1.3–1.x, ExifRead 3.5–3.x, ExifTool 13.65, pywebview 6.2.1, macOS osxphotos 0.78.3, certifi ≥2024.7 and bundled MapLibre 6.17.0. Optional AI and test ranges are in pyproject.toml.
+Python 3.11+, Pillow 12.2–<14, pillow-heif 1.3–<2, ExifRead 3.5–<4, pywebview 6.2.1, bundled MapLibre GL JS 6.17.0. Installers pin Python 3.12.16 and ExifTool 13.65. Tests use pytest 8.4–<10, Playwright 1.52–<2 and imageio-ffmpeg 0.6.0.
 
 ## 5. Decisions
 
-- A drop keeps all dates together. Use Choose folders for Apple Photos, splitting dates or copying from a card.
-- If existing detectors fail, compare stop centers separately per phone in 30-minute steps from −12 h to +14 h. Weight overlap by timing agreement and count each stop once.
-- Require three stops lasting at least two minutes each, centers within five minutes, median difference at most two minutes, an hour of coverage and score ≥2. Reject any rival scoring ≥80%. Keep the winning zone approximate.
-- Until a clock is resolved, automatic trips withhold time, track and visual guesses. Skip and Undo survive reloads. Recorded GPS and hand-set pins stay. Confirming a correct clock saves zero.
-- Quick export uses all estimates and corrected times by default. Save options can narrow this. Updating originals always requires a separate confirmation.
-- Both installers reuse their existing asset paths. Through 40 px the compass uses a heavier needle and four ticks.
+- Preserve existing GPS. Only original readings guide placement, including readings from the same device.
+- A missing time zone uses the nearest explicit zone by local time. No time is rewritten.
+- Ties use the first reading in sorted traversal. If only undated GPS exists, reuse its first position. With no GPS, just copy.
+- Stage GPS-only writes from the copies. Check media hashes, GPS readback and unrelated metadata before replacement. Preserve repeated tag values and ignore the XMP encoder label.
+- Keep pin previews. Omit pin editing to keep export immediate.
 
-![Compass master at 1024 px](src/photo_atlas/static/atlas.png)
+## 6. Limits and local checks
 
-![Compass at 128 px](art/atlas-128.png) ![Compass at 32 px](art/atlas-32.png)
+Based on the local 8.3.1 Git archive at `9e1d821`, matching the attachment size. The attachment reader failed, so an independent byte comparison was unavailable.
 
-## 6. Limits and verification
+20 tests passed locally. macOS denied standalone Chromium startup for the remaining Playwright test. The same flow passed in the available browser at both window sizes with a simulated native host. Online tiles, offline pins, grouped previews, reload and numbered exports worked. The source and isolated Apple Silicon runtime passed the headless self-test. No native display was available. Real iPhone/Sony files, OS drag delivery, finished installers, Windows and hosted CI remain unverified.
 
-On Apple Silicon, 164 tests passed. All 15 Playwright tests stopped at Chromium launch when macOS denied its Mach port registration. Run the full suite on GitHub before tagging. The self-test, offline demo, JavaScript checks and workflow lint passed. Native installers, Windows and Linux runners, real camera media, AI hardware and live imagery remain unverified.
+Links, junctions and unreadable items are skipped. The source cannot contain Downloads. Disk exhaustion or denied access can prevent copying.
 
-In a live browser with a simulated native drop, seed 2026 needed one export click. ExifTool read back 82 corrected copies with 23.5 m median error and 235.3 m maximum. All 107 source files retained their hashes. A separate test forces detection to fail and checks the selected pair against the answer key. Real routes can differ substantially. Back up originals before editing in place. The earlier handoff noted an unreproduced Undo incident.
+## 7. Release
 
-The attached ZIP could not be read directly. The local first-half ZIP matched its size and the SHA-256 recorded for the original release. Compare with main before merging.
+Replace the old checkout contents with this tree, preserving Git history. Review deletions. Tag `v9.0.0` after tests. The release workflow builds both installers, checks upgrades and publishes checksums. There is no website gallery to regenerate.
 
-## 7. Website
-
-Before saving photos, choose **Add to my website map**, pick shots, set a home circle, preview and save the website folder. For existing CLI picks run `photo-atlas --library PATH export exports/photo-atlas`. Replace the entire gallery folder, including the mark and favicon.
-
-Also, I built Photo Atlas to figure out where I took my camera shots using photos from my phone.
+Also: I made a small tool that uses my phone photos to put approximate locations on copies of my Sony shots.
 
 ## 8. Suggested commit
 
-`Guard uncertain camera clocks and add one-click trip export and compass artwork in 8.3.0`
+`Release Photo Atlas 9.0.0 with one-click GPS copies to Downloads`

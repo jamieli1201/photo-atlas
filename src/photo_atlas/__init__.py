@@ -1,3 +1,3 @@
-"""Photo Atlas 8.3.1."""
+"""Photo Atlas 9.0.0."""
 
-__version__ = "8.3.1"
+__version__ = "9.0.0"

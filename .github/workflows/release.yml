@@ -192,7 +192,7 @@ jobs:
           sha256sum "$mac" "$win" > SHA256SUMS
           sha256sum -c SHA256SUMS
           status() { if grep -qx true "$1.signed"; then echo signed; else echo unsigned; fi; }
-          notes="Apple Silicon ($(status mac)) and Windows x64 ($(status windows)). Both include Python. AI is a separate download. See Install in the README for first launch."
+          notes="Apple Silicon ($(status mac)) and Windows x64 ($(status windows)). Both include Python and ExifTool. See Install in the README for first launch."
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             # Release already created on github.com (which also creates the tag): attach the verified files.
             gh release upload "$GITHUB_REF_NAME" "$mac" "$win" SHA256SUMS --clobber

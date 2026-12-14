@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "photo-atlas"
-version = "8.3.1"
-description = "Local photo mapping, offline maps, aligned comparisons and private-by-default publishing"
+version = "9.0.0"
+description = "Add approximate GPS locations to copies of photos in Downloads"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -17,11 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-desktop = ["certifi>=2024.7", "pywebview==6.2.1", "osxphotos==0.78.3; sys_platform == 'darwin'"]
-ai = [
-    "torch>=2.10,<3", "torchvision>=0.25,<1", "open-clip-torch==3.3.0",
-    "opencv-python-headless>=4.10,<5", "numpy>=1.26,<3", "safetensors>=0.5,<1", "certifi>=2024.7",
-]
+desktop = ["pywebview==6.2.1"]
 test = ["imageio-ffmpeg==0.6.0", "pytest>=8.4,<10", "playwright>=1.52,<2", "setuptools>=77"]
 
 [project.gui-scripts]
@@ -31,7 +27,7 @@ photo-atlas-desktop = "photo_atlas.desktop:launch"
 photo-atlas = "photo_atlas.__main__:main"
 
 [tool.setuptools.package-data]
-photo_atlas = ["static/*", "static/offline/*", "static/vendor/*", "public/*"]
+photo_atlas = ["static/*", "static/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

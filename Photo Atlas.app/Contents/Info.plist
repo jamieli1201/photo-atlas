@@ -15,16 +15,14 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>8.3.1</string>
+	<string>9.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>8.3.1</string>
+	<string>9.0.0</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
-	<key>NSAppleEventsUsageDescription</key>
-	<string>Request selected original photos from Apple Photos.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Save a new copy of the folder with locations in Downloads.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
-	<key>NSPhotosLibraryUsageDescription</key>
-	<string>Read selected originals to help locate your trip photos.</string>
 </dict>
 </plist>
