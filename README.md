@@ -1,6 +1,6 @@
 # Photo Atlas 9.0.0
 
-I use Photo Atlas to add approximate locations to copies of my camera photos before I share them.
+My camera photos have no location, but the phone photos from the same trip do. I use Photo Atlas to fill in approximate locations on copies of my camera photos before I share them.
 
 ## Install
 
